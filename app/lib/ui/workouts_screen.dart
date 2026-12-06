@@ -295,25 +295,10 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                       style: AppType.caption(p.textMuted, size: 11),
                     ),
                     const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 3,
-                      runSpacing: 3,
-                      children: [
+                    ZenHeatmap(
+                      levels: [
                         for (final cell in c.overview!.heatmap.take(182))
-                          Container(
-                            width: 10,
-                            height: 10,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(2.5),
-                              color: switch ((cell['level'] as num?)?.toInt() ?? 0) {
-                                0 => p.textMuted.withValues(alpha: 0.12),
-                                1 => p.accent.withValues(alpha: 0.35),
-                                2 => p.accent.withValues(alpha: 0.60),
-                                3 => p.accent.withValues(alpha: 0.85),
-                                _ => p.good,
-                              },
-                            ),
-                          ),
+                          (cell['level'] as num?)?.toInt() ?? 0,
                       ],
                     ),
                   ],

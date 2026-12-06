@@ -360,7 +360,13 @@ class ZenRunScrubChart extends StatefulWidget {
 }
 
 class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
-  int? _activeIdx;
+  final ValueNotifier<int?> _activeIdx = ValueNotifier<int?>(null);
+
+  @override
+  void dispose() {
+    _activeIdx.dispose();
+    super.dispose();
+  }
 
   String _fmtPace(double? secPerKm) {
     if (secPerKm == null || secPerKm <= 0 || secPerKm > 1200) return '—';
@@ -372,7 +378,7 @@ class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
     if (widget.points.isEmpty || width <= 0) return;
     final frac = (local.dx / width).clamp(0.0, 1.0);
     final idx = (frac * (widget.points.length - 1)).round();
-    if (idx != _activeIdx) setState(() => _activeIdx = idx);
+    if (idx != _activeIdx.value) _activeIdx.value = idx;
   }
 
   @override
@@ -387,7 +393,6 @@ class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
         ),
       );
     }
-    final active = _activeIdx != null ? widget.points[_activeIdx!] : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -400,16 +405,22 @@ class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
             const SizedBox(width: 10),
             _legendDot(p.textMuted.withValues(alpha: 0.45), 'Elev'),
             const Spacer(),
-            if (active != null)
-              Text(
-                '${(active.distM / 1000).toStringAsFixed(2)}km · '
-                'GAP ${_fmtPace(active.gapSecPerKm)} · '
-                '${active.hrBpm != null ? '${active.hrBpm!.round()}bpm' : '—'}',
-                style: AppType.numeric(p.textPrimary, size: 11, weight: 640),
-              )
-            else
-              Text('Drag to inspect',
-                  style: AppType.caption(p.textMuted, size: 10.5)),
+            ValueListenableBuilder<int?>(
+              valueListenable: _activeIdx,
+              builder: (_, idx, __) {
+                final active = idx != null ? widget.points[idx] : null;
+                if (active == null) {
+                  return Text('Drag to inspect',
+                      style: AppType.caption(p.textMuted, size: 10.5));
+                }
+                return Text(
+                  '${(active.distM / 1000).toStringAsFixed(2)}km · '
+                  'GAP ${_fmtPace(active.gapSecPerKm)} · '
+                  '${active.hrBpm != null ? '${active.hrBpm!.round()}bpm' : '—'}',
+                  style: AppType.numeric(p.textPrimary, size: 11, weight: 640),
+                );
+              },
+            ),
           ],
         ),
         const SizedBox(height: 8),
@@ -417,22 +428,39 @@ class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
           builder: (ctx, box) => GestureDetector(
             onHorizontalDragStart: (d) => _updateScrub(d.localPosition, box.maxWidth),
             onHorizontalDragUpdate: (d) => _updateScrub(d.localPosition, box.maxWidth),
-            onHorizontalDragEnd: (_) => setState(() => _activeIdx = null),
+            onHorizontalDragEnd: (_) => _activeIdx.value = null,
             onTapDown: (d) => _updateScrub(d.localPosition, box.maxWidth),
             child: SizedBox(
               height: widget.height,
               width: double.infinity,
-              child: CustomPaint(
-                painter: _RunScrubPainter(
-                  points: widget.points,
-                  activeIdx: _activeIdx,
-                  gapColor: p.accent,
-                  hrColor: Brand.zoneTones[4],
-                  elevColor: p.textMuted.withValues(alpha: p.isDark ? 0.16 : 0.14),
-                  suspectColor: p.highlight.withValues(alpha: 0.22),
-                  gridColor: p.textMuted.withValues(alpha: 0.14),
-                  cursorColor: p.textPrimary.withValues(alpha: 0.5),
-                ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      isComplex: true,
+                      willChange: false,
+                      painter: _RunScrubPainter(
+                        points: widget.points,
+                        activeIdx: null,
+                        gapColor: p.accent,
+                        hrColor: Brand.zoneTones[4],
+                        elevColor:
+                            p.textMuted.withValues(alpha: p.isDark ? 0.16 : 0.14),
+                        suspectColor: p.highlight.withValues(alpha: 0.22),
+                        gridColor: p.textMuted.withValues(alpha: 0.14),
+                        cursorColor: p.textPrimary.withValues(alpha: 0.5),
+                      ),
+                    ),
+                  ),
+                  CustomPaint(
+                    painter: _HairlineCursorPainter(
+                      activeIdx: _activeIdx,
+                      count: widget.points.length,
+                      color: p.textPrimary.withValues(alpha: 0.55),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -621,12 +649,18 @@ class ZenPmcChart extends StatefulWidget {
 }
 
 class _ZenPmcChartState extends State<ZenPmcChart> {
-  int? _activeIdx;
+  final ValueNotifier<int?> _activeIdx = ValueNotifier<int?>(null);
+
+  @override
+  void dispose() {
+    _activeIdx.dispose();
+    super.dispose();
+  }
 
   void _scrub(Offset pos, double w) {
     if (widget.series.isEmpty || w <= 0) return;
     final i = ((pos.dx / w).clamp(0.0, 1.0) * (widget.series.length - 1)).round();
-    if (i != _activeIdx) setState(() => _activeIdx = i);
+    if (i != _activeIdx.value) _activeIdx.value = i;
   }
 
   @override
@@ -641,8 +675,6 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
         ),
       );
     }
-    final sel = _activeIdx != null ? widget.series[_activeIdx!] : null;
-    final selPmc = (sel?['pmc'] as Map?)?.cast<String, dynamic>();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -655,16 +687,23 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
             const SizedBox(width: 10),
             _dot(p.good, 'TSB'),
             const Spacer(),
-            if (sel != null && selPmc != null)
-              Text(
-                '${sel['date']} · CTL ${(selPmc['run_ctl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
-                'ATL ${(selPmc['run_atl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
-                'TSB ${(selPmc['run_tsb'] as num?)?.toStringAsFixed(1) ?? '—'}',
-                style: AppType.numeric(p.textPrimary, size: 10.5, weight: 640),
-              )
-            else
-              Text('Drag to inspect',
-                  style: AppType.caption(p.textMuted, size: 10.5)),
+            ValueListenableBuilder<int?>(
+              valueListenable: _activeIdx,
+              builder: (_, idx, __) {
+                final sel = idx != null ? widget.series[idx] : null;
+                final selPmc = (sel?['pmc'] as Map?)?.cast<String, dynamic>();
+                if (sel == null || selPmc == null) {
+                  return Text('Drag to inspect',
+                      style: AppType.caption(p.textMuted, size: 10.5));
+                }
+                return Text(
+                  '${sel['date']} · CTL ${(selPmc['run_ctl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
+                  'ATL ${(selPmc['run_atl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
+                  'TSB ${(selPmc['run_tsb'] as num?)?.toStringAsFixed(1) ?? '—'}',
+                  style: AppType.numeric(p.textPrimary, size: 10.5, weight: 640),
+                );
+              },
+            ),
           ],
         ),
         const SizedBox(height: 8),
@@ -672,22 +711,38 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
           builder: (_, box) => GestureDetector(
             onHorizontalDragStart: (d) => _scrub(d.localPosition, box.maxWidth),
             onHorizontalDragUpdate: (d) => _scrub(d.localPosition, box.maxWidth),
-            onHorizontalDragEnd: (_) => setState(() => _activeIdx = null),
+            onHorizontalDragEnd: (_) => _activeIdx.value = null,
             onTapDown: (d) => _scrub(d.localPosition, box.maxWidth),
             child: SizedBox(
               height: widget.height,
               width: double.infinity,
-              child: CustomPaint(
-                painter: _PmcPainter(
-                  series: widget.series,
-                  activeIdx: _activeIdx,
-                  ctlColor: p.accent,
-                  atlColor: Brand.zoneTones[4],
-                  freshColor: p.good.withValues(alpha: 0.22),
-                  fatigueColor: p.highlight.withValues(alpha: 0.22),
-                  gridColor: p.textMuted.withValues(alpha: 0.14),
-                  cursorColor: p.textPrimary.withValues(alpha: 0.5),
-                ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      isComplex: true,
+                      willChange: false,
+                      painter: _PmcPainter(
+                        series: widget.series,
+                        activeIdx: null,
+                        ctlColor: p.accent,
+                        atlColor: Brand.zoneTones[4],
+                        freshColor: p.good.withValues(alpha: 0.22),
+                        fatigueColor: p.highlight.withValues(alpha: 0.22),
+                        gridColor: p.textMuted.withValues(alpha: 0.14),
+                        cursorColor: p.textPrimary.withValues(alpha: 0.5),
+                      ),
+                    ),
+                  ),
+                  CustomPaint(
+                    painter: _HairlineCursorPainter(
+                      activeIdx: _activeIdx,
+                      count: widget.series.length,
+                      color: p.textPrimary.withValues(alpha: 0.55),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -1283,4 +1338,108 @@ class _CumulativePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CumulativePainter old) =>
       old.currentKm != currentKm || old.previousKm != previousKm;
+}
+
+/// Zero-rebuild crosshair overlay driven directly by `ValueNotifier<int?>`.
+class _HairlineCursorPainter extends CustomPainter {
+  final ValueNotifier<int?> activeIdx;
+  final int count;
+  final Color color;
+
+  _HairlineCursorPainter({
+    required this.activeIdx,
+    required this.count,
+    required this.color,
+  }) : super(repaint: activeIdx);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final idx = activeIdx.value;
+    if (idx == null || count < 2 || idx < 0 || idx >= count) return;
+    final x = (idx / (count - 1)) * size.width;
+    canvas.drawLine(
+      Offset(x, 0),
+      Offset(x, size.height),
+      Paint()
+        ..color = color
+        ..strokeWidth = 1.4,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _HairlineCursorPainter old) =>
+      old.count != count || old.color != color;
+}
+
+/// Single-CustomPaint 26-week consistency heatmap (replaces 182 Container widgets).
+class ZenHeatmap extends StatelessWidget {
+  final List<int> levels;
+  final double height;
+
+  const ZenHeatmap({
+    super.key,
+    required this.levels,
+    this.height = 92,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return RepaintBoundary(
+      child: SizedBox(
+        height: height,
+        width: double.infinity,
+        child: CustomPaint(
+          isComplex: true,
+          willChange: false,
+          painter: _HeatmapPainter(
+            levels: levels,
+            palette: [
+              p.textMuted.withValues(alpha: 0.12),
+              p.accent.withValues(alpha: 0.35),
+              p.accent.withValues(alpha: 0.60),
+              p.accent.withValues(alpha: 0.85),
+              p.good,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HeatmapPainter extends CustomPainter {
+  final List<int> levels;
+  final List<Color> palette;
+
+  _HeatmapPainter({required this.levels, required this.palette});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (levels.isEmpty) return;
+    const rows = 7;
+    final cols = (levels.length / rows).ceil().clamp(1, 52);
+    const gap = 3.0;
+    final cell = math.min(
+      (size.width - (cols - 1) * gap) / cols,
+      (size.height - (rows - 1) * gap) / rows,
+    );
+    if (cell <= 1) return;
+    final paints = [for (final c in palette) Paint()..color = c];
+    for (var i = 0; i < levels.length; i++) {
+      final col = i ~/ rows;
+      final row = i % rows;
+      final lv = levels[i].clamp(0, paints.length - 1);
+      final x = col * (cell + gap);
+      final y = row * (cell + gap);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(x, y, cell, cell), const Radius.circular(2.5)),
+        paints[lv],
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HeatmapPainter old) => old.levels != levels;
 }

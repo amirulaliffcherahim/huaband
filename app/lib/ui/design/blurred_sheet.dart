@@ -139,15 +139,14 @@ class _GlassPanel extends StatelessWidget {
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: circular ? 420 : 620),
-        child: ClipRRect(
-          borderRadius: radius,
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: RepaintBoundary(
+          child: ClipRRect(
+            borderRadius: radius,
             child: Material(
               type: MaterialType.transparency,
               child: Container(
                 decoration: BoxDecoration(
-                  color: p.card.withValues(alpha: p.isDark ? 0.90 : 0.94),
+                  color: p.card.withValues(alpha: p.isDark ? 0.96 : 0.97),
                   borderRadius: radius,
                   border: Border.all(color: p.cardBorder),
                 ),
