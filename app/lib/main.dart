@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -54,7 +55,34 @@ Future<void> backgroundMain() async {
   }
 }
 
+const bool _perfStats = bool.fromEnvironment('PERF_STATS');
+
+void _installPerfProbe() {
+  debugPrint('[PERF] probe installed');
+  final builds = <int>[];
+  final rasters = <int>[];
+  WidgetsBinding.instance.addTimingsCallback((timings) {
+    for (final t in timings) {
+      builds.add(t.buildDuration.inMicroseconds);
+      rasters.add(t.rasterDuration.inMicroseconds);
+    }
+    if (builds.length >= 24) {
+      List<int> sorted(List<int> v) => [...v]..sort();
+      int pct(List<int> v, double q) =>
+          v[(v.length * q).clamp(0, v.length - 1).toInt()];
+      final b = sorted(builds);
+      final r = sorted(rasters);
+      debugPrint('[PERF] frames=${b.length} '
+          'build p50=${pct(b, .5) ~/ 1000}ms p95=${pct(b, .95) ~/ 1000}ms max=${b.last ~/ 1000}ms | '
+          'raster p50=${pct(r, .5) ~/ 1000}ms p95=${pct(r, .95) ~/ 1000}ms max=${r.last ~/ 1000}ms');
+      builds.clear();
+      rasters.clear();
+    }
+  });
+}
+
 void main() {
+  if (_perfStats || kProfileMode) _installPerfProbe();
   runApp(const HuaBandApp());
 }
 

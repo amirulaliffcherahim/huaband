@@ -211,8 +211,10 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                       const Spacer(),
                       if (c.riskSnapshot!.ctl != null)
                         Text(
-                          'CTL ${c.riskSnapshot!.ctl!.toStringAsFixed(0)} · '
-                          'TSB ${c.riskSnapshot!.tsb!.toStringAsFixed(0)}',
+                          '${c.label('CTL', 'Fitness')} '
+                          '${c.riskSnapshot!.ctl!.toStringAsFixed(0)} · '
+                          '${c.label('TSB', 'Freshness')} '
+                          '${c.riskSnapshot!.tsb!.toStringAsFixed(0)}',
                           style: AppType.numeric(p.textMuted, size: 11, weight: 600),
                         ),
                     ],
