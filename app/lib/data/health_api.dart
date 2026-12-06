@@ -522,6 +522,12 @@ class HealthApi {
     return _request('PATCH', _uri('/api/profile'), body: patch);
   }
 
+  Future<RiskSnapshot?> risk(String device) async {
+    final m = await _request('GET', _uri('/api/analytics/risk', {'device': device}));
+    if (m == null) return null;
+    return RiskSnapshot.fromJson(m);
+  }
+
   Future<RecordsSnapshot?> records(String device) async {
     final m = await _request(
         'GET', _uri('/api/analytics/records', {'device': device}));
@@ -1378,6 +1384,73 @@ class RecordEffort {
         speedKmh: (m['speed_kmh'] as num?)?.toDouble() ?? 0,
         avgHrBpm: (m['avg_hr_bpm'] as num?)?.toDouble(),
       );
+}
+
+class RiskFlag {
+  final String id;
+  final String grade;
+  final String title;
+  final String detail;
+  final String evidence;
+
+  const RiskFlag({
+    required this.id,
+    required this.grade,
+    required this.title,
+    required this.detail,
+    required this.evidence,
+  });
+
+  factory RiskFlag.fromJson(Map<String, dynamic> m) => RiskFlag(
+        id: m['id']?.toString() ?? '',
+        grade: m['grade']?.toString() ?? 'amber',
+        title: m['title']?.toString() ?? '',
+        detail: m['detail']?.toString() ?? '',
+        evidence: m['evidence']?.toString() ?? '',
+      );
+}
+
+class RiskSnapshot {
+  final String asOf;
+  final String phase;
+  final String riskLevel;
+  final List<RiskFlag> flags;
+  final double? safeMaxKmToday;
+  final double? ctl;
+  final double? tsb;
+  final String? taperStatus;
+  final int? daysToRace;
+
+  const RiskSnapshot({
+    required this.asOf,
+    required this.phase,
+    required this.riskLevel,
+    this.flags = const [],
+    this.safeMaxKmToday,
+    this.ctl,
+    this.tsb,
+    this.taperStatus,
+    this.daysToRace,
+  });
+
+  factory RiskSnapshot.fromJson(Map<String, dynamic> m) {
+    final inputs = (m['inputs'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final taper = (m['taper'] as Map?)?.cast<String, dynamic>();
+    return RiskSnapshot(
+      asOf: m['as_of']?.toString() ?? '',
+      phase: m['phase']?.toString() ?? 'maintenance',
+      riskLevel: m['risk_level']?.toString() ?? 'green',
+      flags: ((m['flags'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => RiskFlag.fromJson(e.cast<String, dynamic>()))
+          .toList(),
+      safeMaxKmToday: (m['safe_max_km_today'] as num?)?.toDouble(),
+      ctl: (inputs['ctl'] as num?)?.toDouble(),
+      tsb: (inputs['tsb'] as num?)?.toDouble(),
+      taperStatus: taper?['status']?.toString(),
+      daysToRace: (m['days_to_race'] as num?)?.toInt(),
+    );
+  }
 }
 
 class RecordsSnapshot {

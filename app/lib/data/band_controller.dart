@@ -189,6 +189,7 @@ class BandController extends ChangeNotifier {
   OverviewSnapshot? overview;
   AchievementsSnapshot? achievements;
   RecordsSnapshot? topRecords;
+  RiskSnapshot? riskSnapshot;
   String overviewGranularity = 'week';
   String overviewRange = '6M';
 
@@ -618,6 +619,7 @@ class BandController extends ChangeNotifier {
             sport: 'run'),
         a.achievements(dev),
         a.records(dev),
+        a.risk(dev),
       ]);
       if (results[0] != null) stravaStats = results[0] as StravaStatsSnapshot;
       final acts = results[1] as List<StravaActivity>;
@@ -629,6 +631,7 @@ class BandController extends ChangeNotifier {
       if (results[5] != null) overview = results[5] as OverviewSnapshot;
       if (results[6] != null) achievements = results[6] as AchievementsSnapshot;
       if (results[7] != null) topRecords = results[7] as RecordsSnapshot;
+      if (results[8] != null) riskSnapshot = results[8] as RiskSnapshot;
     } catch (e) {
       logger.logInfo('Strava/endurance fetch skipped: $e');
     }

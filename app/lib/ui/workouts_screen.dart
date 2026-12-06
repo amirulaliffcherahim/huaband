@@ -170,6 +170,99 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
             ),
           ),
 
+          // ── Risk & phase guardrails (Frandsen 2025 spike rule) ────────
+          if (c.riskSnapshot != null) ...[
+            ZenSectionHeader(
+              'Risk & phase',
+              subtitle: c.riskSnapshot!.safeMaxKmToday != null
+                  ? 'Safe max run today ≤ ${c.riskSnapshot!.safeMaxKmToday!.toStringAsFixed(1)} km'
+                  : null,
+            ),
+            ZenCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      ZenBadge(
+                        _phaseLabel(c.riskSnapshot!.phase),
+                        color: p.accent,
+                      ),
+                      const SizedBox(width: 8),
+                      ZenBadge(
+                        switch (c.riskSnapshot!.riskLevel) {
+                          'red' => 'High load',
+                          'amber' => 'Watch',
+                          _ => 'Green',
+                        },
+                        color: switch (c.riskSnapshot!.riskLevel) {
+                          'red' => p.highlight,
+                          'amber' => p.accent,
+                          _ => p.good,
+                        },
+                      ),
+                      if (c.riskSnapshot!.taperStatus != null) ...[
+                        const SizedBox(width: 8),
+                        ZenBadge(
+                          c.riskSnapshot!.taperStatus!.replaceAll('_', ' '),
+                          color: p.textMuted,
+                        ),
+                      ],
+                      const Spacer(),
+                      if (c.riskSnapshot!.ctl != null)
+                        Text(
+                          'CTL ${c.riskSnapshot!.ctl!.toStringAsFixed(0)} · '
+                          'TSB ${c.riskSnapshot!.tsb!.toStringAsFixed(0)}',
+                          style: AppType.numeric(p.textMuted, size: 11, weight: 600),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  if (c.riskSnapshot!.flags.isEmpty)
+                    Text(
+                      'No load flags. Keep the long-run cap and sleep steady.',
+                      style: AppType.body(p.textMuted, size: 12.5),
+                    )
+                  else
+                    for (final f in c.riskSnapshot!.flags)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              f.grade == 'red'
+                                  ? Icons.error_outline_rounded
+                                  : Icons.warning_amber_rounded,
+                              size: 16,
+                              color: f.grade == 'red' ? p.highlight : p.accent,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(f.title,
+                                      style: AppType.rowTitle(p.textPrimary)),
+                                  Text(f.detail,
+                                      style: AppType.caption(p.textMuted,
+                                          size: 11.5)),
+                                  if (f.evidence.isNotEmpty)
+                                    Text(f.evidence,
+                                        style: AppType.caption(
+                                            p.textMuted.withValues(alpha: 0.7),
+                                            size: 10)),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          ],
+
           // ── Weekly / Monthly / Yearly Progress & Cumulative Chart ──────
           if (c.overview != null) ...[
             ZenSectionHeader(
@@ -1142,6 +1235,8 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
     String? plannedZone = existing?['planned_zone']?.toString();
     String? shoeId = existing?['shoe_id']?.toString();
     double rpe = ((existing?['rpe'] as num?)?.toDouble() ?? 5).clamp(1, 10);
+    double? soreness = (existing?['soreness'] as num?)?.toDouble();
+    String? painSite = existing?['pain_site']?.toString();
     final fuel = (existing?['fueling'] as Map?)?.cast<String, dynamic>();
     final carbsCtrl =
         TextEditingController(text: '${fuel?['carbs_g'] ?? ''}');
@@ -1235,6 +1330,48 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
             ),
             Row(
               children: [
+                Text('Soreness (optional)',
+                    style: AppType.label(p.textMuted, size: 11.5)),
+                const Spacer(),
+                Text(
+                    soreness == null ? 'not set' : '${soreness!.round()} / 5',
+                    style: AppType.numeric(p.textPrimary,
+                        size: 13, weight: 700)),
+              ],
+            ),
+            Slider(
+              value: soreness ?? 1,
+              min: 1,
+              max: 5,
+              divisions: 4,
+              label: soreness == null ? 'not set' : '${soreness!.round()}',
+              onChanged: (v) => setLocal(() => soreness = v),
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final site in const [
+                  'none',
+                  'knee',
+                  'shin',
+                  'achilles',
+                  'plantar',
+                  'hip',
+                  'calf',
+                  'other',
+                ])
+                  ChoiceChip(
+                    label: Text(site),
+                    selected: (painSite ?? 'none') == site,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setLocal(
+                        () => painSite = site == 'none' ? null : site),
+                  ),
+              ],
+            ),
+            Row(
+              children: [
                 Expanded(
                   child: TextField(
                     controller: carbsCtrl,
@@ -1291,6 +1428,8 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
         'is_race_effort': category == 'race',
         if (shoeId != null) 'shoe_id': shoeId,
         'rpe': rpe.round(),
+        if (soreness != null) 'soreness': soreness!.round(),
+        if (painSite != null) 'pain_site': painSite,
         if (carbs != null || fluid != null)
           'fueling': {
             if (carbs != null) 'carbs_g': carbs,
@@ -1508,6 +1647,17 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
       ),
     );
   }
+
+  String _phaseLabel(String phase) => switch (phase) {
+        'race_week' => 'Race week',
+        'taper' => 'Taper',
+        'peak' => 'Peak',
+        'build' => 'Build',
+        'base' => 'Base',
+        'recovery' => 'Recovery',
+        'detraining' => 'Detraining',
+        _ => 'Maintenance',
+      };
 
   Future<bool> _confirmHide(WorkoutSummary w) async {
     final result = await showBlurredDialog<bool>(
