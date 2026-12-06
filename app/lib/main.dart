@@ -1,0 +1,232 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'data/band_controller.dart';
+import 'data/dashboard_prefs.dart';
+import 'ui/connection_screen.dart';
+import 'ui/dashboard_screen.dart';
+import 'ui/custom_dashboard_screen.dart';
+import 'ui/settings_screen.dart';
+import 'ui/theme.dart';
+import 'ui/workouts_screen.dart';
+
+@pragma('vm:entry-point')
+Future<void> backgroundMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  const MethodChannel channel = MethodChannel('com.huaband.app/rfcomm');
+  final controller = BandController(headless: true);
+  await controller.ready;
+
+  while (true) {
+    final intervalMin = controller.autoSyncMinutes;
+    if (intervalMin <= 0 || controller.pairedMac == null) {
+      if (controller.isConnected) {
+        try {
+          await controller.disconnect();
+        } catch (_) {}
+      }
+      await Future.delayed(const Duration(minutes: 2));
+      continue;
+    }
+    try {
+      final uiActive =
+          await channel.invokeMethod<bool>('isUiActive') ?? false;
+      if (uiActive) {
+        // Yield the single RFCOMM socket cleanly when the foreground UI is open.
+        if (controller.isConnected) {
+          await controller.disconnect();
+        }
+      } else {
+        // Keep the companion link alive between syncs (mirrors DaemonService)
+        // so band-initiated weather (0F/03), AGNSS (1F/01) & GPS assist stay live.
+        if (!controller.isConnected) {
+          await controller.reconnectSaved();
+        } else {
+          await controller.syncNow();
+        }
+      }
+    } catch (_) {
+      try {
+        await controller.disconnect();
+      } catch (_) {}
+    }
+    await Future.delayed(Duration(minutes: intervalMin));
+  }
+}
+
+void main() {
+  runApp(const HuaBandApp());
+}
+
+class HuaBandApp extends StatefulWidget {
+  const HuaBandApp({super.key});
+
+  @override
+  State<HuaBandApp> createState() => _HuaBandAppState();
+}
+
+class _HuaBandAppState extends State<HuaBandApp> {
+  final BandController _controller = BandController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  ThemeMode get _mode {
+    switch (_controller.themeMode) {
+      case 'light':
+        return ThemeMode.light;
+      case 'dark':
+        return ThemeMode.dark;
+      default:
+        return ThemeMode.system;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) => MaterialApp(
+        title: 'HuaBand',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: _mode,
+        home: HomeShell(controller: _controller),
+      ),
+    );
+  }
+}
+
+class HomeShell extends StatefulWidget {
+  final BandController controller;
+  const HomeShell({super.key, required this.controller});
+
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends State<HomeShell> {
+  // Dashboard is the focal home tab, anchored in the middle.
+  static const _centerIndex = 2;
+  int _tabIndex = _centerIndex;
+
+  BandController get _controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    DashboardPrefs.instance.load();
+  }
+
+  void _select(int index) {
+    if (index == _tabIndex) return;
+    setState(() => _tabIndex = index);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final p = context.palette;
+        void openConnection() => _select(4);
+
+        final screens = <Widget>[
+          WorkoutsScreen(
+            controller: _controller,
+            onOpenConnection: openConnection,
+          ),
+          DashboardScreen(
+            controller: _controller,
+            onOpenConnection: openConnection,
+          ),
+          CustomDashboardScreen(
+            controller: _controller,
+            onOpenTab: _select,
+          ),
+          SettingsScreen(
+            controller: _controller,
+            onOpenConnection: openConnection,
+          ),
+          ConnectionScreen(controller: _controller),
+        ];
+        final index = _tabIndex.clamp(0, screens.length - 1);
+        final media = MediaQuery.of(context);
+        final bottomInset =
+            media.padding.bottom > media.viewPadding.bottom
+                ? media.padding.bottom
+                : media.viewPadding.bottom;
+
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: AppTheme.overlayStyle(p),
+          child: Scaffold(
+            backgroundColor: p.canvas,
+            extendBody: true,
+            body: SafeArea(
+              bottom: false,
+              // Tablets get a centred reading column instead of full-bleed
+              // cards. Phones are narrower than this and are unaffected.
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 820),
+                  child: IndexedStack(index: index, children: screens),
+                ),
+              ),
+            ),
+            bottomNavigationBar: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 620),
+                    child: FrostedNavBar(
+                      index: index,
+                      onSelected: _select,
+                      destinations: const [
+                        (
+                          label: 'Activity',
+                          icon: Icons.directions_run_outlined,
+                          activeIcon: Icons.directions_run,
+                        ),
+                        (
+                          label: 'Data',
+                          icon: Icons.insights_outlined,
+                          activeIcon: Icons.insights,
+                        ),
+                        (
+                          label: 'Dashboard',
+                          icon: Icons.grid_view_rounded,
+                          activeIcon: Icons.grid_view_rounded,
+                        ),
+                        (
+                          label: 'Settings',
+                          icon: Icons.tune_outlined,
+                          activeIcon: Icons.tune,
+                        ),
+                        (
+                          label: 'Connection',
+                          icon: Icons.bluetooth_outlined,
+                          activeIcon: Icons.bluetooth_connected,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                // The system navigation inset is canvas, never list content.
+                SizedBox(
+                  height: bottomInset,
+                  width: double.infinity,
+                  child: ColoredBox(color: p.canvas),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

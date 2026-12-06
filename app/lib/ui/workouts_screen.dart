@@ -1,0 +1,1120 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:huawei_protocol/huawei_protocol.dart';
+
+import '../data/band_controller.dart';
+import '../data/health_api.dart';
+import 'design/app_colors.dart';
+import 'design/app_typography.dart';
+import 'design/blurred_sheet.dart';
+import 'design/zen_card.dart';
+import 'widgets/band_status_pill.dart';
+
+/// Activity: the workout and run-planning hub.
+class WorkoutsScreen extends StatefulWidget {
+  final BandController controller;
+  final VoidCallback? onOpenConnection;
+
+  const WorkoutsScreen({
+    super.key,
+    required this.controller,
+    this.onOpenConnection,
+  });
+
+  @override
+  State<WorkoutsScreen> createState() => _WorkoutsScreenState();
+}
+
+class _WorkoutsScreenState extends State<WorkoutsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_refresh);
+    if (widget.controller.workoutSummaries.isEmpty &&
+        widget.controller.stage == HandshakeStage.connected) {
+      widget.controller.loadWorkouts();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  BandController get c => widget.controller;
+
+  String _dur(Duration d) {
+    final h = d.inHours;
+    final m = d.inMinutes % 60;
+    final s = d.inSeconds % 60;
+    if (h > 0) return '${h}h ${m}m';
+    if (m > 0) return '${m}m ${s}s';
+    return '${s}s';
+  }
+
+  String _km(int? metres) {
+    if (metres == null || metres <= 0) return '—';
+    return '${(metres / 1000).toStringAsFixed(2)} km';
+  }
+
+  String _pace(WorkoutSummary w) {
+    final dist = w.distance ?? 0;
+    final sec = w.durationValue.inSeconds;
+    // Below 500 m the band's own distance is unreliable (no GPS fix), and a
+    // pace derived from it is meaningless — hide it rather than show 310'/km.
+    if (dist < 500 || sec <= 0) return '—';
+    final secPerKm = (sec / (dist / 1000)).round();
+    final m = secPerKm ~/ 60;
+    final s = secPerKm % 60;
+    return "$m'${s.toString().padLeft(2, '0')}\"/km";
+  }
+
+  String _dateLabel(int epochSec) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(epochSec * 1000);
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-'
+        '${dt.day.toString().padLeft(2, '0')} $hh:$mm';
+  }
+
+  IconData _sportIcon(int? type) {
+    if (type == 0x01 || type == 0x04 || type == 0x0D) {
+      return Icons.directions_run;
+    }
+    if (type == 0x02 || type == 0x05 || type == 0x0C) {
+      return Icons.directions_walk;
+    }
+    if (type == 0x03 || type == 0x06 || type == 0x17) {
+      return Icons.directions_bike;
+    }
+    if (type == 0x0A || type == 0x0B) return Icons.pool;
+    return Icons.fitness_center;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final connected = c.stage == HandshakeStage.connected;
+    final bandDistM =
+        c.workoutSummaries.fold<int>(0, (sum, w) => sum + (w.distance ?? 0));
+    final bandDur = c.workoutSummaries
+        .fold<Duration>(Duration.zero, (sum, w) => sum + w.durationValue);
+    final stravaDistM = c.stravaActivities
+        .fold<int>(0, (sum, a) => sum + a.distanceM.round());
+    final stravaDur = Duration(
+      seconds: c.stravaActivities.fold<int>(0, (sum, a) => sum + a.movingSec),
+    );
+    final totalCount = c.workoutSummaries.length + c.stravaActivities.length;
+    final totalDistM = bandDistM + stravaDistM;
+    final totalDur = bandDur + stravaDur;
+    final st = c.stravaStats;
+
+    return RefreshIndicator(
+      color: p.accent,
+      onRefresh: () async {
+        if (connected) {
+          await c.loadWorkouts();
+        } else {
+          await c.refreshFromServer();
+        }
+      },
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
+        children: [
+          ZenHeader(
+            'Activity',
+            subtitle: 'Runs & plans',
+            actions: [
+              BandStatusPill(
+                controller: c,
+                onOpenConnection: widget.onOpenConnection,
+              ),
+            ],
+          ),
+          if (c.isLoadingWorkouts)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: const LinearProgressIndicator(minHeight: 3),
+              ),
+            ),
+
+          // ── Summary ────────────────────────────────────────────────────
+          ZenCard(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                ZenHero('$totalCount', unit: 'workouts', size: 36),
+                const Spacer(),
+                ZenStat((totalDistM / 1000).toStringAsFixed(1), 'km'),
+                const SizedBox(width: 18),
+                ZenStat(_dur(totalDur), 'time'),
+              ],
+            ),
+          ),
+
+          // ── Strava History, PRs & Gear ─────────────────────────────────
+          if (st != null && (st.allRunCount > 0 || st.gear.isNotEmpty)) ...[
+            ZenSectionHeader(
+              'Strava history',
+              subtitle: st.athlete != null
+                  ? '${st.athlete!.name} · ${st.totalActivities} activities'
+                  : '${st.totalActivities} activities',
+              trailing: ZenActionPill(
+                icon: Icons.sync_rounded,
+                label: c.stravaSyncing ? 'Syncing…' : 'Sync Strava',
+                onPressed: c.stravaSyncing
+                    ? () {}
+                    : () async {
+                        final ok = await c.syncStrava();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(ok
+                                ? 'Strava history updated'
+                                : 'Strava sync failed'),
+                          ),
+                        );
+                      },
+              ),
+            ),
+            ZenCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      ZenStat('${st.allRunCount}', 'all runs'),
+                      const SizedBox(width: 18),
+                      ZenStat(
+                          (st.allRunDistM / 1000).toStringAsFixed(0), 'all km'),
+                      const SizedBox(width: 18),
+                      ZenStat(
+                          (st.ytdRunDistM / 1000).toStringAsFixed(0), 'YTD km'),
+                      const Spacer(),
+                      ZenStat(
+                          (st.recentRunDistM / 1000).toStringAsFixed(1), '4w km'),
+                    ],
+                  ),
+                  if (st.bestEffortsPr.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Text('Personal records',
+                        style: AppType.label(p.textMuted, size: 11.5)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final pr in st.bestEffortsPr
+                            .where((e) => const {
+                                  '400m',
+                                  '1K',
+                                  '1 mile',
+                                  '5K',
+                                  '10K',
+                                  'Half-Marathon'
+                                }.contains(e.name))
+                            .take(6))
+                          ZenBadge(
+                            '${pr.name} · ${_dur(Duration(seconds: pr.elapsedSec))}',
+                            color: p.accent,
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (st.gear.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Text('Gear', style: AppType.label(p.textMuted, size: 11.5)),
+                    const SizedBox(height: 6),
+                    for (final g in st.gear)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(
+                          children: [
+                            Icon(Icons.directions_run_rounded,
+                                size: 15, color: p.textSecondary),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(g.name,
+                                  style: AppType.body(p.textPrimary, size: 13)),
+                            ),
+                            Text(
+                              '${(g.distanceM / 1000).toStringAsFixed(1)} km',
+                              style: AppType.numeric(p.textSecondary,
+                                  size: 12.5, weight: 650),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+
+          // ── Run plans ──────────────────────────────────────────────────
+          ZenSectionHeader(
+            'Run plans',
+            subtitle: 'Outdoor interval templates',
+            trailing: ZenActionPill(
+              icon: Icons.add_rounded,
+              label: 'Plan run',
+              onPressed: _openRunMaker,
+            ),
+          ),
+          if (c.savedRunPlans.isEmpty && c.savedRunSchedules.isEmpty)
+            ZenCard(
+              child: Text(
+                'No run plan yet. Build one and it syncs to your band as a schedule.',
+                style: AppType.body(p.textMuted, size: 13),
+              ),
+            )
+          else
+            ZenGroup(
+              children: [
+                for (final plan in c.savedRunPlans.take(3))
+                  ZenRow(
+                    icon: Icons.route_rounded,
+                    title: '${plan['name']}',
+                    subtitle:
+                        '${plan['warmupMin']}m warm · '
+                        '${plan['intervals']}×(${plan['workMin']}m/${plan['restMin']}m) · '
+                        '${plan['cooldownMin']}m cool',
+                    trailing: ZenBadge('Z${plan['targetZone']}'),
+                  ),
+                for (final s in c.savedRunSchedules.take(3))
+                  ZenRow(
+                    icon: Icons.alarm_rounded,
+                    title: '${s['name']}',
+                    subtitle: 'Scheduled reminder',
+                    trailing: Text(
+                      '${s['hour'].toString().padLeft(2, '0')}:'
+                      '${s['minute'].toString().padLeft(2, '0')}',
+                      style: AppType.numeric(p.textPrimary, size: 14, weight: 680),
+                    ),
+                  ),
+              ],
+            ),
+
+          // ── Recent activity ────────────────────────────────────────────
+          ZenSectionHeader(
+            'Recent activity',
+            subtitle: totalCount == 0 ? null : '$totalCount sessions',
+            trailing: Row(
+              children: [
+                if (c.hiddenWorkouts.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Restore ${c.hiddenWorkouts.length} hidden',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.undo_rounded, size: 19, color: p.textMuted),
+                    onPressed: () => c.unhideAllWorkouts(),
+                  ),
+                IconButton(
+                  tooltip: 'Refresh',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.refresh_rounded, size: 19, color: p.textMuted),
+                  onPressed: c.isLoadingWorkouts
+                      ? null
+                      : () =>
+                          connected ? c.loadWorkouts() : c.refreshFromServer(),
+                ),
+              ],
+            ),
+          ),
+
+          if (!c.isLoadingWorkouts && totalCount == 0)
+            const ZenEmpty(
+              icon: Icons.directions_run,
+              title: 'No workouts yet',
+              message: 'Go for a run, then pull down to sync your band.',
+            ),
+
+          for (final w in c.workoutSummaries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Dismissible(
+                key: ValueKey('w${w.number}'),
+                direction: DismissDirection.endToStart,
+                confirmDismiss: (_) => _confirmHide(w),
+                onDismissed: (_) => c.hideWorkout(w.number),
+                background: Container(
+                  alignment: Alignment.centerRight,
+                  padding: const EdgeInsets.only(right: 22),
+                  decoration: BoxDecoration(
+                    color: p.highlight.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: Icon(Icons.visibility_off_outlined, color: p.highlight),
+                ),
+                child: ZenCard(
+                  padding: EdgeInsets.zero,
+                  onTap: () => _showDetail(w),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: p.accent.withValues(alpha: p.isDark ? 0.20 : 0.10),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Icon(_sportIcon(w.type), size: 20, color: p.accent),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      w.typeName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppType.rowTitle(p.textPrimary),
+                                    ),
+                                  ),
+                                  if (c.workoutTracks[w.number]?.isNotEmpty ??
+                                      false) ...[
+                                    const SizedBox(width: 6),
+                                    Icon(Icons.route_rounded,
+                                        size: 14, color: p.textMuted),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '${_dateLabel(w.startTime)} · ${_km(w.distance)}'
+                                '${(w.distance ?? 0) >= 500 ? ' · ${_pace(w)}' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppType.caption(p.textMuted, size: 11.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              _dur(w.durationValue),
+                              style: AppType.numeric(p.textPrimary,
+                                  size: 14, weight: 680),
+                            ),
+                            if (w.avgHeartRate != null) ...[
+                              const SizedBox(height: 3),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.favorite_rounded,
+                                      size: 10, color: p.textMuted),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    '${w.avgHeartRate}',
+                                    style: AppType.numeric(p.textMuted,
+                                        size: 11.5, weight: 600),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+          for (final a in c.stravaActivities.take(50))
+            Padding(
+              key: ValueKey('s_${a.id}'),
+              padding: const EdgeInsets.only(bottom: 10),
+              child: ZenCard(
+                padding: EdgeInsets.zero,
+                onTap: () => _showStravaDetail(a),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: p.highlight
+                              .withValues(alpha: p.isDark ? 0.20 : 0.12),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          _stravaIcon(a.sportType),
+                          size: 20,
+                          color: p.highlight,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    a.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppType.rowTitle(p.textPrimary),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                ZenBadge('Strava', color: p.highlight),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${_km(a.distanceM.round())}'
+                              '${_stravaPace(a) == '—' ? '' : ' · ${_stravaPace(a)}'}'
+                              '${a.startEpochSec > 0 ? ' · ${_dateLabel(a.startEpochSec)}' : ''}',
+                              style: AppType.caption(p.textMuted, size: 11.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            _dur(Duration(seconds: a.movingSec)),
+                            style: AppType.numeric(p.textPrimary,
+                                size: 14, weight: 680),
+                          ),
+                          if (a.avgHr != null) ...[
+                            const SizedBox(height: 3),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.favorite_rounded,
+                                    size: 10, color: p.textMuted),
+                                const SizedBox(width: 3),
+                                Text(
+                                  '${a.avgHr!.round()}',
+                                  style: AppType.numeric(p.textMuted,
+                                      size: 11.5, weight: 600),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  IconData _stravaIcon(String sport) {
+    final s = sport.toLowerCase();
+    if (s.contains('run')) return Icons.directions_run;
+    if (s.contains('walk') || s.contains('hike')) return Icons.directions_walk;
+    if (s.contains('ride') || s.contains('bike') || s.contains('cycl')) {
+      return Icons.directions_bike;
+    }
+    if (s.contains('swim')) return Icons.pool;
+    return Icons.fitness_center;
+  }
+
+  String _stravaPace(StravaActivity a) {
+    if (a.distanceM < 200 || a.movingSec <= 0) return '—';
+    final secPerKm = (a.movingSec / (a.distanceM / 1000)).round();
+    final m = secPerKm ~/ 60;
+    final s = secPerKm % 60;
+    return "$m'${s.toString().padLeft(2, '0')}\"/km";
+  }
+
+  Future<void> _showStravaDetail(StravaActivity a) async {
+    final p = context.palette;
+    final detailFuture = c.fetchStravaActivityDetail(a.id);
+    await showBlurredSheet<void>(
+      context,
+      title: a.name,
+      builder: (_) => FutureBuilder<StravaActivityDetail?>(
+        future: detailFuture,
+        builder: (ctx, snap) {
+          final det = snap.data;
+          final gear = c.stravaStats?.gear
+              .where((g) => g.id == a.gearId)
+              .firstOrNull;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${a.sportType} · Strava #${a.id}',
+                style: AppType.caption(p.textMuted, size: 12),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  ZenStat(_km(a.distanceM.round()), 'distance'),
+                  const SizedBox(width: 18),
+                  ZenStat(_dur(Duration(seconds: a.movingSec)), 'moving'),
+                  const SizedBox(width: 18),
+                  ZenStat(_stravaPace(a), 'pace'),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 16,
+                runSpacing: 8,
+                children: [
+                  if (a.elevationGainM > 0)
+                    ZenStat('${a.elevationGainM.round()} m', 'elev gain'),
+                  if (a.avgHr != null)
+                    ZenStat('${a.avgHr!.round()} bpm', 'avg HR'),
+                  if (a.maxHr != null)
+                    ZenStat('${a.maxHr!.round()} bpm', 'max HR'),
+                  if (a.calories != null && a.calories! > 0)
+                    ZenStat('${a.calories!.round()} kcal', 'calories'),
+                ],
+              ),
+              if (gear != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Gear: ${gear.name} (${(gear.distanceM / 1000).toStringAsFixed(1)} km)',
+                  style: AppType.caption(p.textSecondary, size: 12),
+                ),
+              ],
+              if (snap.connectionState == ConnectionState.waiting) ...[
+                const SizedBox(height: 14),
+                const LinearProgressIndicator(minHeight: 2),
+              ],
+              if (det != null && det.bestEfforts.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text('Best efforts',
+                    style: AppType.label(p.textMuted, size: 11.5)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final e in det.bestEfforts.take(8))
+                      ZenBadge(
+                        '${e.name} · ${_dur(Duration(seconds: e.elapsedSec))}',
+                        color: p.accent,
+                      ),
+                  ],
+                ),
+              ],
+              if (det != null && det.laps.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text('Laps (${det.laps.length})',
+                    style: AppType.label(p.textMuted, size: 11.5)),
+                const SizedBox(height: 6),
+                for (final l in det.laps.take(8))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        Text(
+                          '${l['name'] ?? 'Lap'}',
+                          style: AppType.caption(p.textPrimary, size: 12),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '${(((l['distance'] as num?)?.toDouble() ?? 0) / 1000).toStringAsFixed(2)} km · '
+                          '${_dur(Duration(seconds: (l['moving_time'] as num?)?.toInt() ?? 0))}',
+                          style: AppType.numeric(p.textSecondary,
+                              size: 12, weight: 600),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<bool> _confirmHide(WorkoutSummary w) async {
+    final result = await showBlurredDialog<bool>(
+      context,
+      title: 'Remove from app?',
+      builder: (ctx) {
+        final p = ctx.palette;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${w.typeName} will be hidden in this app. It stays on the band '
+              'and can be restored at any time.',
+              style: AppType.body(p.textSecondary, size: 13.5),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  child: const Text('Remove'),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+    return result ?? false;
+  }
+
+  void _showDetail(WorkoutSummary w) {
+    showBlurredSheet<void>(
+      context,
+      title: w.typeName,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final p = ctx.palette;
+          final track = c.workoutTracks[w.number] ?? const <TrackPoint>[];
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _dateLabel(w.startTime),
+                style: AppType.caption(p.textMuted, size: 12),
+              ),
+              const SizedBox(height: 14),
+              if (track.length >= 2) ...[
+                Container(
+                  height: 140,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: p.fill,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  padding: const EdgeInsets.all(14),
+                  child: CustomPaint(
+                    painter: _TrackPainter(track, p.accent, p.good, p.highlight),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+              Wrap(
+                spacing: 18,
+                runSpacing: 14,
+                children: [
+                  _tile('Duration', _dur(w.durationValue)),
+                  _tile('Distance', _km(w.distance)),
+                  _tile('Avg pace', _pace(w)),
+                  _tile('Calories', w.calories != null ? '${w.calories} kcal' : '—'),
+                  _tile('Avg HR',
+                      w.avgHeartRate != null ? '${w.avgHeartRate} bpm' : '—'),
+                  _tile('Max HR',
+                      w.maxHeartRate != null ? '${w.maxHeartRate} bpm' : '—'),
+                  _tile('Steps', w.stepCount?.toString() ?? '—'),
+                  _tile('Elevation +',
+                      w.elevationGain != null ? '${w.elevationGain} m' : '—'),
+                  _tile('Load', w.workoutLoad?.toString() ?? '—'),
+                  _tile('Recovery',
+                      w.recoveryTime != null ? '${w.recoveryTime} h' : '—'),
+                ],
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.route_rounded, size: 18),
+                      label: Text(
+                        track.isEmpty ? 'Fetch GPS track' : '${track.length} pts',
+                      ),
+                      onPressed: () async {
+                        final refs = c.workoutRefs
+                            .where((r) => r.number == w.number);
+                        final ref = refs.isNotEmpty
+                            ? refs.first
+                            : WorkoutRef(
+                                number: w.number,
+                                dataCount: 0,
+                                paceCount: 0,
+                                trajectoriesData: 1,
+                              );
+                        final pts = await c.fetchWorkoutTrack(ref);
+                        setSheetState(() {});
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(pts.isEmpty
+                                ? 'No GPS track found on band for #${w.number}'
+                                : 'Loaded ${pts.length} GPS points'),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                      label: const Text('Export GPX'),
+                      onPressed: track.isEmpty
+                          ? null
+                          : () async {
+                              final gpx = buildGpx(
+                                name: '${w.typeName} ${_dateLabel(w.startTime)}',
+                                type: w.typeName,
+                                points: track,
+                              );
+                              String? savedPath;
+                              try {
+                                final dir = Directory(
+                                    '/storage/emulated/0/Download/HuaBand');
+                                if (!await dir.exists()) {
+                                  await dir.create(recursive: true);
+                                }
+                                final file =
+                                    File('${dir.path}/workout-${w.number}.gpx');
+                                await file.writeAsString(gpx);
+                                savedPath = file.path;
+                              } catch (_) {
+                                await Clipboard.setData(
+                                    ClipboardData(text: gpx));
+                              }
+                              if (!mounted) return;
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(savedPath != null
+                                      ? 'Saved $savedPath'
+                                      : 'GPX copied to clipboard (${track.length} pts)'),
+                                ),
+                              );
+                            },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _tile(String k, String v) {
+    final p = context.palette;
+    return SizedBox(
+      width: 92,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(k, style: AppType.caption(p.textMuted, size: 11)),
+          const SizedBox(height: 3),
+          Text(v, style: AppType.numeric(p.textPrimary, size: 14, weight: 650)),
+        ],
+      ),
+    );
+  }
+
+  void _openRunMaker() {
+    final nameCtrl = TextEditingController(text: 'Outdoor 5K');
+    var warmup = 5;
+    var intervals = 4;
+    var work = 3;
+    var rest = 2;
+    var cooldown = 5;
+    var targetZone = 3;
+    var schedTime = const TimeOfDay(hour: 6, minute: 30);
+    var repeatMask = 0x15; // Mon/Wed/Fri
+    var alsoSchedule = true;
+    const dayLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+    showBlurredSheet<void>(
+      context,
+      title: 'Outdoor Run Maker',
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final p = ctx.palette;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ZenField(controller: nameCtrl, label: 'Workout name'),
+              const SizedBox(height: 14),
+              Text(
+                'Warmup ${warmup}m · $intervals×(${work}m run / ${rest}m jog) · '
+                'Cooldown ${cooldown}m',
+                style: AppType.body(p.textMuted, size: 12.5),
+              ),
+              const SizedBox(height: 16),
+              _sliderBlock(
+                ctx,
+                label: 'Intervals',
+                badge: '$intervals×${work}m',
+                child: Slider(
+                  value: intervals.toDouble(),
+                  min: 1,
+                  max: 12,
+                  divisions: 11,
+                  label: '$intervals',
+                  onChanged: (v) => setLocal(() => intervals = v.round()),
+                ),
+              ),
+              _sliderBlock(
+                ctx,
+                label: 'Target HR zone',
+                badge: 'Z$targetZone',
+                child: Slider(
+                  value: targetZone.toDouble(),
+                  min: 1,
+                  max: 5,
+                  divisions: 4,
+                  label: 'Z$targetZone',
+                  onChanged: (v) => setLocal(() => targetZone = v.round()),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
+                decoration: BoxDecoration(
+                  color: p.fill,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Schedule reminder on band',
+                              style: AppType.rowTitle(p.textPrimary)),
+                          const SizedBox(height: 2),
+                          Text(
+                            alsoSchedule
+                                ? 'Reminds at ${schedTime.format(ctx)}'
+                                : 'Plan only',
+                            style: AppType.caption(p.textMuted, size: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: alsoSchedule,
+                      onChanged: (v) => setLocal(() => alsoSchedule = v),
+                    ),
+                  ],
+                ),
+              ),
+              if (alsoSchedule) ...[
+                const SizedBox(height: 12),
+                ZenTimePill(
+                  label: 'Reminder',
+                  time: schedTime,
+                  onPicked: (t) => setLocal(() => schedTime = t),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    for (var i = 0; i < 7; i++)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: GestureDetector(
+                            onTap: () => setLocal(() {
+                              repeatMask = repeatMask & (1 << i) != 0
+                                  ? repeatMask & ~(1 << i)
+                                  : repeatMask | (1 << i);
+                            }),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: repeatMask & (1 << i) != 0
+                                    ? p.cta
+                                    : p.fill,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Center(
+                                child: Text(
+                                  dayLetters[i],
+                                  style: AppType.label(
+                                    repeatMask & (1 << i) != 0
+                                        ? Colors.white
+                                        : p.textSecondary,
+                                    size: 12.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () async {
+                    final name = nameCtrl.text.trim().isEmpty
+                        ? 'Outdoor Run'
+                        : nameCtrl.text.trim();
+                    await c.createRunPlan({
+                      'name': name,
+                      'warmupMin': warmup,
+                      'intervals': intervals,
+                      'workMin': work,
+                      'restMin': rest,
+                      'cooldownMin': cooldown,
+                      'targetZone': targetZone,
+                    });
+                    if (alsoSchedule) {
+                      await c.createRunSchedule({
+                        'name': name,
+                        'hour': schedTime.hour,
+                        'minute': schedTime.minute,
+                        'repeat': repeatMask,
+                        'enabled': true,
+                      });
+                    }
+                    if (!mounted) return;
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(alsoSchedule
+                            ? 'Saved "$name" & queued schedule for band sync'
+                            : 'Saved "$name"'),
+                      ),
+                    );
+                  },
+                  child: const Text('Save & Schedule'),
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _sliderBlock(
+    BuildContext context, {
+    required String label,
+    required String badge,
+    required Widget child,
+  }) {
+    final p = context.palette;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(label, style: AppType.rowTitle(p.textPrimary)),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: p.accent.withValues(alpha: p.isDark ? 0.20 : 0.10),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  badge,
+                  style: AppType.numeric(p.accent, size: 12.5, weight: 700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              inactiveTrackColor:
+                  Brand.secondary.withValues(alpha: p.isDark ? 0.28 : 0.55),
+              activeTrackColor: Brand.primary,
+              thumbColor: Brand.primary,
+            ),
+            child: child,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrackPainter extends CustomPainter {
+  final List<TrackPoint> points;
+  final Color color;
+  final Color startColor;
+  final Color endColor;
+
+  _TrackPainter(this.points, this.color, this.startColor, this.endColor);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.length < 2) return;
+    var minLat = points.first.latitude, maxLat = points.first.latitude;
+    var minLon = points.first.longitude, maxLon = points.first.longitude;
+    for (final p in points) {
+      if (p.latitude < minLat) minLat = p.latitude;
+      if (p.latitude > maxLat) maxLat = p.latitude;
+      if (p.longitude < minLon) minLon = p.longitude;
+      if (p.longitude > maxLon) maxLon = p.longitude;
+    }
+    final dLat = (maxLat - minLat).abs() < 1e-6 ? 1e-6 : (maxLat - minLat);
+    final dLon = (maxLon - minLon).abs() < 1e-6 ? 1e-6 : (maxLon - minLon);
+
+    Offset toXY(TrackPoint p) => Offset(
+          ((p.longitude - minLon) / dLon) * size.width,
+          size.height - ((p.latitude - minLat) / dLat) * size.height,
+        );
+
+    final path = Path();
+    final first = toXY(points.first);
+    path.moveTo(first.dx, first.dy);
+    for (var i = 1; i < points.length; i++) {
+      final pt = toXY(points[i]);
+      path.lineTo(pt.dx, pt.dy);
+    }
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+    canvas.drawCircle(first, 4, Paint()..color = startColor);
+    canvas.drawCircle(toXY(points.last), 4, Paint()..color = endColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _TrackPainter old) =>
+      old.points != points || old.color != color;
+}

@@ -1,0 +1,823 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:huawei_protocol/huawei_protocol.dart';
+
+/// Thin HTTP client for hua-node's health store.
+///
+/// The band's data lives on the server; the app only holds the current session
+/// in memory and reads summaries back. No local database.
+class HealthApi {
+  final String baseUrl;
+  final String token;
+  final Duration timeout;
+
+  HealthApi({
+    required this.baseUrl,
+    this.token = '',
+    this.timeout = const Duration(seconds: 4),
+  });
+
+  bool get enabled => baseUrl.trim().isNotEmpty;
+
+  Uri _uri(String path, [Map<String, String>? q]) {
+    final base = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    return Uri.parse('$base$path').replace(queryParameters: q);
+  }
+
+  Map<String, String> get _headers => {
+        'content-type': 'application/json',
+        if (token.isNotEmpty) 'x-huaband-token': token,
+      };
+
+  Future<Map<String, dynamic>?> _request(
+    String method,
+    Uri uri, {
+    Object? body,
+  }) async {
+    if (!enabled) return null;
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await client.openUrl(method, uri).timeout(timeout);
+      _headers.forEach(req.headers.set);
+      if (body != null) {
+        final bytes = utf8.encode(jsonEncode(body));
+        req.headers.contentLength = bytes.length;
+        req.add(bytes);
+      }
+      final res = await req.close().timeout(timeout);
+      final text = await res.transform(utf8.decoder).join().timeout(timeout);
+      if (res.statusCode < 200 || res.statusCode >= 300) return null;
+      if (text.isEmpty) return <String, dynamic>{};
+      final decoded = jsonDecode(text);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  // ---------- writes ----------
+  Future<bool> uploadSamples(String device, List<StepSample> samples) async {
+    if (samples.isEmpty) return true;
+    final payload = {
+      'device': device,
+      'samples': samples
+          .map((s) => {
+                'ts': s.timestampSec,
+                'steps': s.steps < 0 ? 0 : s.steps,
+                'calories': s.calories < 0 ? 0 : s.calories,
+                'distance': s.distance < 0 ? 0 : s.distance,
+                'hr': s.heartRate,
+                'spo2': s.spo2,
+                'rhr': s.restingHeartRate,
+                'updated': s.timestampSec,
+              })
+          .toList(),
+    };
+    return await _request('POST', _uri('/api/health/samples'), body: payload) !=
+        null;
+  }
+
+  Future<bool> uploadSleep(String device, List<SleepFrame> frames) async {
+    if (frames.isEmpty) return true;
+    final rows = <Map<String, dynamic>>[];
+    for (final f in frames) {
+      final ts = _sleepTs(f);
+      if (ts == 0) continue;
+      rows.add({
+        'ts': ts,
+        'type': f.type,
+        'raw': HuaweiCrypto.hexUpper(f.timestampBytes),
+      });
+    }
+    if (rows.isEmpty) return true;
+    return await _request('POST', _uri('/api/health/sleep'),
+            body: {'device': device, 'frames': rows}) !=
+        null;
+  }
+
+  Future<bool> uploadTotals(
+    String device, {
+    required String day,
+    required int steps,
+    required int calories,
+    required int distance,
+  }) async {
+    return await _request('POST', _uri('/api/health/totals'), body: {
+      'device': device,
+      'day': day,
+      'steps': steps,
+      'calories': calories,
+      'distance': distance,
+      'updated': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    }) !=
+        null;
+  }
+
+  Future<bool> uploadWorkouts(
+    String device,
+    List<WorkoutSummary> items, {
+    Map<int, List<TrackPoint>> tracks = const {},
+  }) async {
+    if (items.isEmpty) return true;
+    final payload = {
+      'device': device,
+      'workouts': [
+        for (final w in items)
+          {
+            'number': w.number,
+            'startTime': w.startTime,
+            'endTime': w.endTime,
+            'type': w.type,
+            'duration': w.duration ?? w.totalTime,
+            'distance': w.distance,
+            'calories': w.calories,
+            'stepCount': w.stepCount,
+            'avgHeartRate': w.avgHeartRate,
+            'maxHeartRate': w.maxHeartRate,
+            'minHeartRate': w.minHeartRate,
+            'elevationGain': w.elevationGain,
+            'workoutLoad': w.workoutLoad,
+            'aerobicEffect': w.aerobicEffect,
+            'recoveryTime': w.recoveryTime,
+            'track': [
+              for (final p in (tracks[w.number] ?? const <TrackPoint>[]))
+                {
+                  'ts': p.timestampSec,
+                  'lat': p.latitude,
+                  'lon': p.longitude,
+                  if (p.altitude != null) 'alt': p.altitude,
+                  if (p.speed != null) 'spd': p.speed,
+                }
+            ],
+          }
+      ],
+    };
+    return await _request('POST', _uri('/api/health/workouts'),
+            body: payload) !=
+        null;
+  }
+
+  Future<bool> uploadSleepStages(
+      String device, List<SleepStage> stages) async {
+    if (stages.isEmpty) return true;
+    return await _request('POST', _uri('/api/health/sleep_stages'), body: {
+          'device': device,
+          'stages': [
+            for (final s in stages)
+              {'ts': s.timestampSec, 'status': s.rawStatus, 'name': s.name}
+          ],
+        }) !=
+        null;
+  }
+
+  Future<List<({WorkoutSummary summary, List<TrackPoint> track})>> workouts(
+    String device, {
+    int limit = 100,
+  }) async {
+    final m = await _request('GET',
+        _uri('/api/health/workouts', {'device': device, 'limit': '$limit'}));
+    final list = (m?['workouts'] as List?) ?? const [];
+    return [
+      for (final raw in list)
+        if (raw is Map)
+          (
+            summary: WorkoutSummary(
+              number: (raw['number'] as num?)?.toInt() ?? 0,
+              startTime: (raw['startTime'] as num?)?.toInt() ?? 0,
+              endTime: (raw['endTime'] as num?)?.toInt() ?? 0,
+              type: (raw['type'] as num?)?.toInt(),
+              duration: (raw['duration'] as num?)?.toInt(),
+              distance: (raw['distance'] as num?)?.toInt(),
+              calories: (raw['calories'] as num?)?.toInt(),
+              stepCount: (raw['stepCount'] as num?)?.toInt(),
+              avgHeartRate: (raw['avgHeartRate'] as num?)?.toInt(),
+              maxHeartRate: (raw['maxHeartRate'] as num?)?.toInt(),
+              minHeartRate: (raw['minHeartRate'] as num?)?.toInt(),
+              elevationGain: (raw['elevationGain'] as num?)?.toInt(),
+              workoutLoad: (raw['workoutLoad'] as num?)?.toInt(),
+              aerobicEffect: (raw['aerobicEffect'] as num?)?.toInt(),
+              recoveryTime: (raw['recoveryTime'] as num?)?.toInt(),
+            ),
+            track: [
+              for (final p in (raw['track'] as List?) ?? const [])
+                if (p is Map)
+                  TrackPoint(
+                    timestampSec: (p['ts'] as num?)?.toInt() ?? 0,
+                    latitude: (p['lat'] as num?)?.toDouble() ?? 0,
+                    longitude: (p['lon'] as num?)?.toDouble() ?? 0,
+                    altitude: (p['alt'] as num?)?.toDouble(),
+                    speed: (p['spd'] as num?)?.toDouble(),
+                  ),
+            ],
+          ),
+    ];
+  }
+
+  // ---------- reads ----------
+  Future<ServerState?> state(String device) async {
+    final m = await _request(
+        'GET', _uri('/api/health/state', {'device': device}));
+    if (m == null) return null;
+    return ServerState.fromJson(m);
+  }
+
+  Future<List<StepSample>> samples(
+    String device, {
+    int? from,
+    int limit = 2000,
+  }) async {
+    final m = await _request('GET',
+        _uri('/api/health/samples', {
+          'device': device,
+          if (from != null) 'from': '$from',
+          'limit': '$limit',
+        }));
+    final list = (m?['samples'] as List?) ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map((r) => StepSample(
+              timestampSec: (r['ts'] as num).toInt(),
+              steps: (r['steps'] as num?)?.toInt() ?? 0,
+              calories: (r['calories'] as num?)?.toInt() ?? 0,
+              distance: (r['distance'] as num?)?.toInt() ?? 0,
+              heartRate: (r['hr'] as num?)?.toInt() ?? -1,
+              spo2: (r['spo2'] as num?)?.toInt() ?? -1,
+              restingHeartRate: (r['rhr'] as num?)?.toInt() ?? -1,
+            ))
+        .toList();
+  }
+
+  Future<HealthSummary?> summary(String device, {int days = 7}) async {
+    final m = await _request('GET',
+        _uri('/api/health/summary', {'device': device, 'days': '$days'}));
+    if (m == null) return null;
+    return HealthSummary.fromJson(m);
+  }
+
+  Future<HealthAnalytics?> analytics(String device, {int days = 30}) async {
+    final m = await _request('GET',
+        _uri('/api/health/analytics', {'device': device, 'days': '$days'}));
+    if (m == null) return null;
+    return HealthAnalytics.fromJson(m);
+  }
+
+  Future<List<Map<String, dynamic>>> pendingCommands(String device) async {
+    final m = await _request(
+        'GET', _uri('/api/sync/pending', {'device': device}));
+    final list = (m?['commands'] as List?) ?? const [];
+    return [for (final c in list) if (c is Map) c.cast<String, dynamic>()];
+  }
+
+  Future<bool> ackCommand(
+    String device,
+    String id,
+    String status, {
+    String detail = '',
+  }) async {
+    return await _request('POST', _uri('/api/sync/ack'), body: {
+          'device': device,
+          'id': id,
+          'status': status,
+          'detail': detail,
+        }) !=
+        null;
+  }
+
+  Future<bool> saveRunPlan(String device, Map<String, dynamic> plan) async {
+    return await _request('POST', _uri('/api/workouts/plans'),
+            body: {'device': device, ...plan}) !=
+        null;
+  }
+
+  Future<List<Map<String, dynamic>>> runPlans(String device) async {
+    final m = await _request(
+        'GET', _uri('/api/workouts/plans', {'device': device}));
+    final list = (m?['plans'] as List?) ?? const [];
+    return [for (final p in list) if (p is Map) p.cast<String, dynamic>()];
+  }
+
+  Future<bool> scheduleRun(String device, Map<String, dynamic> sched) async {
+    return await _request('POST', _uri('/api/workouts/schedule'),
+            body: {'device': device, ...sched}) !=
+        null;
+  }
+
+  Future<List<Map<String, dynamic>>> runSchedules(String device) async {
+    final m = await _request(
+        'GET', _uri('/api/workouts/schedule', {'device': device}));
+    final list = (m?['schedules'] as List?) ?? const [];
+    return [for (final s in list) if (s is Map) s.cast<String, dynamic>()];
+  }
+
+  Future<bool> saveEvent(String device, Map<String, dynamic> ev) async {
+    return await _request('POST', _uri('/api/events'),
+            body: {'device': device, ...ev}) !=
+        null;
+  }
+
+  Future<List<SleepStage>> sleepStages(String device,
+      {int limit = 3000}) async {
+    final m = await _request(
+        'GET',
+        _uri('/api/health/sleep_stages',
+            {'device': device, 'limit': '$limit'}));
+    final list = (m?['stages'] as List?) ?? const [];
+    const nameToStatus = {'awake': 1, 'light': 2, 'deep': 3, 'rem': 4};
+    return [
+      for (final raw in list)
+        if (raw is Map)
+          SleepStage(
+            (raw['ts'] as num?)?.toInt() ?? 0,
+            nameToStatus[raw['name']?.toString()] ??
+                (raw['status'] as num?)?.toInt() ??
+                0,
+          ),
+    ];
+  }
+
+  Future<Uint8List?> createAndFetchWatchface({
+    required String name,
+    required String bgColor,
+    required String accentColor,
+  }) async {
+    final res = await _request('POST', _uri('/api/watchfaces/create'), body: {
+      'name': name,
+      'bgColor': bgColor,
+      'accentColor': accentColor,
+    });
+    final fn = res?['fileName']?.toString();
+    if (fn == null || fn.isEmpty) return null;
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await client
+          .getUrl(_uri('/api/watchfaces/${Uri.encodeComponent(fn)}'))
+          .timeout(timeout);
+      final r = await req.close().timeout(timeout);
+      if (r.statusCode != 200) return null;
+      final builder = BytesBuilder();
+      await for (final chunk in r) {
+        builder.add(chunk);
+      }
+      return builder.toBytes();
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<StravaStatsSnapshot?> stravaStats() async {
+    final m = await _request('GET', _uri('/api/strava/stats'));
+    if (m == null) return null;
+    return StravaStatsSnapshot.fromJson(m);
+  }
+
+  Future<List<StravaActivity>> stravaActivities({
+    int limit = 100,
+    int offset = 0,
+    String sport = '',
+  }) async {
+    final q = <String, String>{
+      'limit': '$limit',
+      'offset': '$offset',
+      if (sport.isNotEmpty) 'sport': sport,
+    };
+    final m = await _request('GET', _uri('/api/strava/activities', q));
+    final list = (m?['activities'] as List?) ?? const [];
+    return [
+      for (final raw in list)
+        if (raw is Map) StravaActivity.fromJson(raw.cast<String, dynamic>()),
+    ];
+  }
+
+  Future<StravaActivityDetail?> stravaActivityDetail(String id) async {
+    final clean = id.replaceFirst('strava:', '');
+    final m = await _request(
+        'GET', _uri('/api/strava/activities/${Uri.encodeComponent(clean)}'));
+    if (m == null) return null;
+    return StravaActivityDetail.fromJson(m);
+  }
+
+  Future<bool> triggerStravaSync() async {
+    final m = await _request('POST', _uri('/api/strava/sync'), body: const {});
+    return m?['ok'] == true;
+  }
+
+  static int _sleepTs(SleepFrame f) {
+    final b = f.timestampBytes;
+    if (b.length >= 4) {
+      final v = (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3];
+      if (v > 1000000000 && v < 4102444800) return v;
+    }
+    return 0;
+  }
+}
+
+class ServerState {
+  final int lastSampleTs;
+  final int sampleCount;
+  final FitnessTotalsResponse? latestTotals;
+
+  ServerState({
+    required this.lastSampleTs,
+    required this.sampleCount,
+    this.latestTotals,
+  });
+
+  factory ServerState.fromJson(Map<String, dynamic> m) {
+    final t = m['latestTotals'];
+    return ServerState(
+      lastSampleTs: (m['lastSampleTs'] as num?)?.toInt() ?? 0,
+      sampleCount: (m['sampleCount'] as num?)?.toInt() ?? 0,
+      latestTotals: t is Map<String, dynamic>
+          ? FitnessTotalsResponse(
+              totalSteps: (t['steps'] as num?)?.toInt() ?? 0,
+              totalCalories: (t['calories'] as num?)?.toInt() ?? 0,
+              totalDistance: (t['distance'] as num?)?.toInt() ?? 0,
+            )
+          : null,
+    );
+  }
+}
+
+class DailyRollup {
+  final String day;
+  final int steps;
+  final int calories;
+  final int distance;
+  final int hrAvg;
+  final int hrMin;
+  final int hrMax;
+
+  DailyRollup({
+    required this.day,
+    required this.steps,
+    required this.calories,
+    required this.distance,
+    required this.hrAvg,
+    required this.hrMin,
+    required this.hrMax,
+  });
+}
+
+class HealthSummary {
+  final List<DailyRollup> daily;
+  final FitnessTotalsResponse? latestTotals;
+  final int sampleCount;
+
+  HealthSummary({
+    required this.daily,
+    this.latestTotals,
+    required this.sampleCount,
+  });
+
+  factory HealthSummary.fromJson(Map<String, dynamic> m) {
+    final daily = ((m['daily'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map((d) => DailyRollup(
+              day: d['day'] as String? ?? '',
+              steps: (d['steps'] as num?)?.toInt() ?? 0,
+              calories: (d['calories'] as num?)?.toInt() ?? 0,
+              distance: (d['distance'] as num?)?.toInt() ?? 0,
+              hrAvg: (d['hrAvg'] as num?)?.toInt() ?? -1,
+              hrMin: (d['hrMin'] as num?)?.toInt() ?? -1,
+              hrMax: (d['hrMax'] as num?)?.toInt() ?? -1,
+            ))
+        .toList();
+    final t = m['latestTotals'];
+    return HealthSummary(
+      daily: daily,
+      sampleCount: (m['sampleCount'] as num?)?.toInt() ?? 0,
+      latestTotals: t is Map<String, dynamic>
+          ? FitnessTotalsResponse(
+              totalSteps: (t['steps'] as num?)?.toInt() ?? 0,
+              totalCalories: (t['calories'] as num?)?.toInt() ?? 0,
+              totalDistance: (t['distance'] as num?)?.toInt() ?? 0,
+            )
+          : null,
+    );
+  }
+}
+
+class HealthAnalytics {
+  final int days;
+  final int readinessScore;
+  final String readinessLabel;
+  final List<({String name, int impact, String detail})> components;
+  final Map<String, dynamic> baselines;
+  final Map<String, int> sleepBreakdown;
+  final Map<String, dynamic> physiology;
+  final Map<String, dynamic> predictions;
+  final List<Map<String, dynamic>> events;
+  final List<Map<String, dynamic>> daily;
+  final List<({String level, String title, String detail})> insights;
+
+  HealthAnalytics({
+    this.days = 30,
+    required this.readinessScore,
+    required this.readinessLabel,
+    required this.components,
+    required this.baselines,
+    required this.sleepBreakdown,
+    this.physiology = const {},
+    this.predictions = const {},
+    this.events = const [],
+    required this.daily,
+    required this.insights,
+  });
+
+  factory HealthAnalytics.fromJson(Map<String, dynamic> m) {
+    final r = (m['readiness'] as Map?)?.cast<String, dynamic>() ?? {};
+    final comps = ((r['components'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((c) => (
+              name: c['name']?.toString() ?? '',
+              impact: (c['impact'] as num?)?.toInt() ?? 0,
+              detail: c['detail']?.toString() ?? '',
+            ))
+        .toList();
+    final sbRaw = (m['sleepBreakdown'] as Map?) ?? {};
+    final ins = ((m['insights'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((i) => (
+              level: i['level']?.toString() ?? 'info',
+              title: i['title']?.toString() ?? '',
+              detail: i['detail']?.toString() ?? '',
+            ))
+        .toList();
+    return HealthAnalytics(
+      days: (m['days'] as num?)?.toInt() ?? 30,
+      readinessScore: (r['score'] as num?)?.toInt() ?? 75,
+      readinessLabel: r['label']?.toString() ?? 'Ready',
+      components: comps,
+      baselines: (m['baselines'] as Map?)?.cast<String, dynamic>() ?? {},
+      sleepBreakdown: {
+        for (final e in sbRaw.entries)
+          e.key.toString(): (e.value as num?)?.toInt() ?? 0,
+      },
+      physiology: (m['physiology'] as Map?)?.cast<String, dynamic>() ?? {},
+      predictions: (m['predictions'] as Map?)?.cast<String, dynamic>() ?? {},
+      events: ((m['events'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList(),
+      daily: ((m['daily'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList(),
+      insights: ins,
+    );
+  }
+}
+
+class StravaAthlete {
+  final String id;
+  final String name;
+  final String city;
+  final String sex;
+  final double? weightKg;
+
+  const StravaAthlete({
+    required this.id,
+    required this.name,
+    this.city = '',
+    this.sex = '',
+    this.weightKg,
+  });
+
+  factory StravaAthlete.fromJson(Map<String, dynamic> m) {
+    final first = m['firstname']?.toString() ?? '';
+    final last = m['lastname']?.toString() ?? '';
+    final full = '$first $last'.trim();
+    return StravaAthlete(
+      id: m['id']?.toString() ?? '',
+      name: full.isEmpty ? (m['username']?.toString() ?? 'Athlete') : full,
+      city: m['city']?.toString() ?? '',
+      sex: m['sex']?.toString() ?? '',
+      weightKg: (m['weight'] as num?)?.toDouble(),
+    );
+  }
+}
+
+class StravaGear {
+  final String id;
+  final String name;
+  final String brand;
+  final String model;
+  final double distanceM;
+  final bool primary;
+  final String activityType;
+
+  const StravaGear({
+    required this.id,
+    required this.name,
+    this.brand = '',
+    this.model = '',
+    this.distanceM = 0,
+    this.primary = false,
+    this.activityType = 'Run',
+  });
+
+  factory StravaGear.fromJson(Map<String, dynamic> m) => StravaGear(
+        id: m['id']?.toString() ?? '',
+        name: m['name']?.toString() ?? '',
+        brand: m['brand_name']?.toString() ?? '',
+        model: m['model_name']?.toString() ?? '',
+        distanceM: (m['distance'] as num?)?.toDouble() ?? 0,
+        primary: m['primary_gear'] == true,
+        activityType: m['activity_type']?.toString() ?? 'Run',
+      );
+}
+
+class StravaBestEffort {
+  final String name;
+  final double distanceM;
+  final int elapsedSec;
+  final int movingSec;
+  final String? startDate;
+  final int? prRank;
+  final String activityId;
+
+  const StravaBestEffort({
+    required this.name,
+    required this.distanceM,
+    required this.elapsedSec,
+    required this.movingSec,
+    this.startDate,
+    this.prRank,
+    this.activityId = '',
+  });
+
+  factory StravaBestEffort.fromJson(Map<String, dynamic> m) => StravaBestEffort(
+        name: m['name']?.toString() ?? '',
+        distanceM: (m['distance_m'] as num?)?.toDouble() ?? 0,
+        elapsedSec: (m['elapsed_time'] as num?)?.toInt() ?? 0,
+        movingSec: (m['moving_time'] as num?)?.toInt() ?? 0,
+        startDate: m['start_date']?.toString(),
+        prRank: (m['pr_rank'] as num?)?.toInt(),
+        activityId: m['activity_id']?.toString() ?? '',
+      );
+}
+
+class StravaActivity {
+  final String id;
+  final String name;
+  final String sportType;
+  final DateTime? startDate;
+  final double distanceM;
+  final int movingSec;
+  final int elapsedSec;
+  final double elevationGainM;
+  final double? avgSpeed;
+  final double? avgHr;
+  final double? maxHr;
+  final double? avgCadence;
+  final double? calories;
+  final String? deviceName;
+  final String? gearId;
+  final int prCount;
+  final bool hasGps;
+
+  const StravaActivity({
+    required this.id,
+    required this.name,
+    required this.sportType,
+    this.startDate,
+    this.distanceM = 0,
+    this.movingSec = 0,
+    this.elapsedSec = 0,
+    this.elevationGainM = 0,
+    this.avgSpeed,
+    this.avgHr,
+    this.maxHr,
+    this.avgCadence,
+    this.calories,
+    this.deviceName,
+    this.gearId,
+    this.prCount = 0,
+    this.hasGps = false,
+  });
+
+  int get startEpochSec =>
+      startDate == null ? 0 : startDate!.millisecondsSinceEpoch ~/ 1000;
+
+  factory StravaActivity.fromJson(Map<String, dynamic> m) => StravaActivity(
+        id: m['id']?.toString() ?? '',
+        name: m['name']?.toString() ?? 'Workout',
+        sportType: m['sport_type']?.toString() ?? m['type']?.toString() ?? 'Run',
+        startDate: DateTime.tryParse(m['start_date']?.toString() ?? ''),
+        distanceM: (m['distance'] as num?)?.toDouble() ?? 0,
+        movingSec: (m['moving_time'] as num?)?.toInt() ?? 0,
+        elapsedSec: (m['elapsed_time'] as num?)?.toInt() ?? 0,
+        elevationGainM: (m['total_elevation_gain'] as num?)?.toDouble() ?? 0,
+        avgSpeed: (m['average_speed'] as num?)?.toDouble(),
+        avgHr: (m['average_heartrate'] as num?)?.toDouble(),
+        maxHr: (m['max_heartrate'] as num?)?.toDouble(),
+        avgCadence: (m['average_cadence'] as num?)?.toDouble(),
+        calories: (m['calories'] as num?)?.toDouble(),
+        deviceName: m['device_name']?.toString(),
+        gearId: m['gear_id']?.toString(),
+        prCount: (m['pr_count'] as num?)?.toInt() ?? 0,
+        hasGps: m['has_gps_stream'] == true,
+      );
+}
+
+class StravaActivityDetail {
+  final StravaActivity activity;
+  final List<Map<String, dynamic>> laps;
+  final List<StravaBestEffort> bestEfforts;
+  final List<Map<String, dynamic>> segmentEfforts;
+
+  const StravaActivityDetail({
+    required this.activity,
+    this.laps = const [],
+    this.bestEfforts = const [],
+    this.segmentEfforts = const [],
+  });
+
+  factory StravaActivityDetail.fromJson(Map<String, dynamic> m) =>
+      StravaActivityDetail(
+        activity: StravaActivity.fromJson(
+            (m['activity'] as Map?)?.cast<String, dynamic>() ?? const {}),
+        laps: ((m['laps'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => e.cast<String, dynamic>())
+            .toList(),
+        bestEfforts: ((m['best_efforts'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => StravaBestEffort.fromJson(e.cast<String, dynamic>()))
+            .toList(),
+        segmentEfforts: ((m['segment_efforts'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((e) => e.cast<String, dynamic>())
+            .toList(),
+      );
+}
+
+class StravaStatsSnapshot {
+  final String source;
+  final StravaAthlete? athlete;
+  final int allRunCount;
+  final double allRunDistM;
+  final int allRunTimeSec;
+  final int ytdRunCount;
+  final double ytdRunDistM;
+  final int recentRunCount;
+  final double recentRunDistM;
+  final List<StravaGear> gear;
+  final List<StravaBestEffort> bestEffortsPr;
+  final int totalActivities;
+
+  const StravaStatsSnapshot({
+    required this.source,
+    this.athlete,
+    this.allRunCount = 0,
+    this.allRunDistM = 0,
+    this.allRunTimeSec = 0,
+    this.ytdRunCount = 0,
+    this.ytdRunDistM = 0,
+    this.recentRunCount = 0,
+    this.recentRunDistM = 0,
+    this.gear = const [],
+    this.bestEffortsPr = const [],
+    this.totalActivities = 0,
+  });
+
+  factory StravaStatsSnapshot.fromJson(Map<String, dynamic> m) {
+    final st = (m['stats'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final allRun =
+        (st['all_run_totals'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final ytdRun =
+        (st['ytd_run_totals'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final recRun =
+        (st['recent_run_totals'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final counts = (m['counts'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final athRaw = (m['athlete'] as Map?)?.cast<String, dynamic>();
+    return StravaStatsSnapshot(
+      source: m['source']?.toString() ?? 'unknown',
+      athlete: athRaw != null ? StravaAthlete.fromJson(athRaw) : null,
+      allRunCount: (allRun['count'] as num?)?.toInt() ?? 0,
+      allRunDistM: (allRun['distance'] as num?)?.toDouble() ?? 0,
+      allRunTimeSec: (allRun['moving_time'] as num?)?.toInt() ?? 0,
+      ytdRunCount: (ytdRun['count'] as num?)?.toInt() ?? 0,
+      ytdRunDistM: (ytdRun['distance'] as num?)?.toDouble() ?? 0,
+      recentRunCount: (recRun['count'] as num?)?.toInt() ?? 0,
+      recentRunDistM: (recRun['distance'] as num?)?.toDouble() ?? 0,
+      gear: ((m['gear'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => StravaGear.fromJson(e.cast<String, dynamic>()))
+          .toList(),
+      bestEffortsPr: ((m['best_efforts_pr'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => StravaBestEffort.fromJson(e.cast<String, dynamic>()))
+          .toList(),
+      totalActivities: (counts['activities'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
