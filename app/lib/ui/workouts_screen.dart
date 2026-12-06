@@ -819,7 +819,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
         TextEditingController(text: existing?['notes']?.toString() ?? '');
     final p = context.palette;
 
-    final saved = await showBlurredSheet<bool>(
+    final action = await showBlurredSheet<String>(
       context,
       title: 'Post-run log',
       builder: (ctx) => StatefulBuilder(
@@ -930,13 +930,18 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(false),
+                  onPressed: () => Navigator.of(ctx).pop('cancel'),
                   child: const Text('Cancel'),
                 ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: () => Navigator.of(ctx).pop(true),
+                const SizedBox(width: 6),
+                FilledButton.tonal(
+                  onPressed: () => Navigator.of(ctx).pop('save'),
                   child: const Text('Save'),
+                ),
+                const SizedBox(width: 6),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop('push'),
+                  child: const Text('Save & Push'),
                 ),
               ],
             ),
@@ -944,7 +949,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
         ),
       ),
     );
-    if (saved == true) {
+    if (action == 'save' || action == 'push') {
       final carbs = int.tryParse(carbsCtrl.text.trim());
       final fluid = int.tryParse(fluidCtrl.text.trim());
       final ok = await c.saveWorkoutAnnotation({
@@ -961,12 +966,14 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
           },
         'notes': notesCtrl.text.trim(),
       });
+      var msg = ok ? 'Run log saved & recomputed' : 'Save failed';
+      if (ok && action == 'push') {
+        final pushed = await c.pushWorkoutToStrava(canonicalId);
+        msg = pushed.message;
+      }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content:
-                  Text(ok ? 'Run log saved & recomputed' : 'Save failed')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(msg)));
       }
     }
     carbsCtrl.dispose();

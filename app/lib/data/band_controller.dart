@@ -1697,6 +1697,13 @@ class BandController extends ChangeNotifier {
     return ok;
   }
 
+  Future<({bool ok, String message})> pushWorkoutToStrava(
+      String canonicalId) async {
+    final a = api;
+    if (a == null) return (ok: false, message: 'No server configured');
+    return a.pushWorkoutToStrava(canonicalId, device: pairedMac ?? 'default');
+  }
+
   /// Push Strava athlete profile (weight/sex) to the band via `07/02`.
   Future<void> syncProfileToBand() async {
     final t = _transport;

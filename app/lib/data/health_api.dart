@@ -446,6 +446,31 @@ class HealthApi {
     return m?['ok'] == true;
   }
 
+  Future<({bool ok, String message})> pushWorkoutToStrava(
+    String canonicalId, {
+    String device = 'default',
+  }) async {
+    final m = await _request(
+      'POST',
+      _uri('/api/strava/push/${Uri.encodeComponent(canonicalId)}',
+          {'device': device}),
+      body: const {},
+    );
+    if (m == null) return (ok: false, message: 'Server unreachable');
+    if (m['ok'] == true) {
+      return (
+        ok: true,
+        message: m['status'] == 'already_synced'
+            ? 'Already synced to Strava'
+            : 'Pushed to Strava (${m['status']})',
+      );
+    }
+    return (
+      ok: false,
+      message: m['error']?.toString() ?? 'Strava push failed',
+    );
+  }
+
   Future<List<ShoeItem>> shoes(String device) async {
     final m = await _request('GET', _uri('/api/shoes', {'device': device}));
     final list = (m?['shoes'] as List?) ?? const [];
