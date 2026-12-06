@@ -962,12 +962,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _createCustomWatchface() async {
     final nameCtrl = TextEditingController(text: '2184079901_2.9.0');
-    var bgHex = '#0B1016';
-    var accentHex = '#3EC9A7';
+    var bgHex = '#0B0F13';
+    var accentHex = '#44B2F5';
     final presets = <({String label, String bg, String accent})>[
+      (label: 'Chalkboard', bg: '#0B0F13', accent: '#44B2F5'),
       (label: 'Coastal Pulse', bg: '#0B1016', accent: '#3EC9A7'),
       (label: 'Coral', bg: '#0B1016', accent: '#FF7A59'),
-      (label: 'Sky', bg: '#0B1016', accent: '#5BA4F5'),
       (label: 'Gold', bg: '#0B1016', accent: '#F5B841'),
     ];
     final go = await showBlurredDialog<bool>(

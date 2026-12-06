@@ -364,6 +364,7 @@ class HealthApi {
     required String name,
     required String bgColor,
     required String accentColor,
+    String style = 'chalkboard',
     int? readiness,
     String? readinessLabel,
     int? avgHr,
@@ -372,6 +373,7 @@ class HealthApi {
   }) async {
     final res = await _request('POST', _uri('/api/watchfaces/create'), body: {
       'name': name,
+      'style': style,
       'bgColor': bgColor,
       'accentColor': accentColor,
       if (readiness != null) 'readiness': readiness,

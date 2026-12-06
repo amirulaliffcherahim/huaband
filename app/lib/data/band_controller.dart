@@ -1800,6 +1800,7 @@ class BandController extends ChangeNotifier {
       name: name,
       bgColor: bgColor,
       accentColor: accentColor,
+      style: bgColor == '#0B0F13' ? 'chalkboard' : 'coastal',
       readiness: healthAnalytics?.readinessScore,
       readinessLabel: healthAnalytics?.readinessLabel,
       avgHr: avgHr,
@@ -1807,7 +1808,7 @@ class BandController extends ChangeNotifier {
       tsb: pmcSnapshot?.runTsb,
     );
     if (bytes == null || bytes.isEmpty) return false;
-    final safe = name.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final safe = name.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_');
     return uploadWatchface('$safe.hwt', bytes);
   }
 
