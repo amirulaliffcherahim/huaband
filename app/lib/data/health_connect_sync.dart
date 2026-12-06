@@ -93,10 +93,10 @@ class HealthConnectSync {
     // 2. Recent HR & SpO2 samples (last 24 samples to keep writes fast)
     for (final s in samples.reversed.take(24)) {
       final ts = DateTime.fromMillisecondsSinceEpoch(s.timestampSec * 1000);
-      if (s.heartRate != null && s.heartRate! >= 30 && s.heartRate! <= 220) {
+      if (s.heartRate >= 30 && s.heartRate <= 220) {
         try {
           if (await _health.writeHealthData(
-            value: s.heartRate!.toDouble(),
+            value: s.heartRate.toDouble(),
             type: HealthDataType.HEART_RATE,
             startTime: ts,
             endTime: ts.add(const Duration(seconds: 1)),
@@ -105,10 +105,10 @@ class HealthConnectSync {
           }
         } catch (_) {}
       }
-      if (s.spo2 != null && s.spo2! >= 70 && s.spo2! <= 100) {
+      if (s.spo2 >= 70 && s.spo2 <= 100) {
         try {
           if (await _health.writeHealthData(
-            value: s.spo2!.toDouble(),
+            value: s.spo2.toDouble(),
             type: HealthDataType.BLOOD_OXYGEN,
             startTime: ts,
             endTime: ts.add(const Duration(seconds: 1)),
@@ -174,7 +174,7 @@ class HealthConnectSync {
     }
     await prefs.setStringList(_kSyncedIds, synced.toList());
 
-    // 5. Read recent external workouts (e.g. Strava / Google Fit -> APK)
+    // 5. Read recent external workouts (ignore HuaBand's own writes to prevent echo loops)
     var imported = 0;
     try {
       final ext = await _health.getHealthDataFromTypes(
@@ -182,7 +182,11 @@ class HealthConnectSync {
         startTime: now.subtract(const Duration(days: 7)),
         endTime: now,
       );
-      imported = ext.length;
+      imported = ext
+          .where((p) =>
+              p.sourceId != 'com.huaband.app' &&
+              !p.sourceName.toLowerCase().contains('huaband'))
+          .length;
     } catch (_) {}
 
     final storeName = Platform.isIOS ? 'Apple Health' : 'Health Connect / Google Fit';
