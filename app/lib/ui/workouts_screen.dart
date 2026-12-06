@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:huawei_protocol/huawei_protocol.dart';
 
@@ -162,6 +164,169 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               ],
             ),
           ),
+
+          // ── Weekly Overview, Streaks & Trophy Case (Sprint B) ──────────
+          if (c.overview != null) ...[
+            ZenSectionHeader(
+              'Weekly progress',
+              subtitle:
+                  '${c.overview!.allSportStreakWeeks}w streak (best ${c.overview!.longestStreakWeeks}w) · '
+                  'Eddington E=${c.overview!.eddingtonKm}',
+            ),
+            ZenCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // M-S 7-day strip
+                  if (c.overview!.currentWeek.isNotEmpty)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (final d in c.overview!.currentWeek)
+                          Column(
+                            children: [
+                              Container(
+                                width: 32,
+                                height: 32,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: ((d['count'] as num?)?.toInt() ?? 0) > 0
+                                      ? p.accent
+                                      : p.textMuted.withValues(alpha: 0.14),
+                                  border: d['is_today'] == true
+                                      ? Border.all(color: p.highlight, width: 1.8)
+                                      : null,
+                                ),
+                                child: Text(
+                                  '${d['label']}',
+                                  style: AppType.label(
+                                    ((d['count'] as num?)?.toInt() ?? 0) > 0
+                                        ? Colors.white
+                                        : p.textMuted,
+                                    size: 11.5,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                ((d['distance_m'] as num?)?.toInt() ?? 0) > 0
+                                    ? '${(((d['distance_m'] as num).toDouble()) / 1000).toStringAsFixed(1)}'
+                                    : '·',
+                                style: AppType.numeric(p.textMuted,
+                                    size: 10, weight: 580),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  if (c.overview!.weeklyBars.length >= 2) ...[
+                    const SizedBox(height: 14),
+                    Text('13-week running volume (km)',
+                        style: AppType.label(p.textMuted, size: 11.5)),
+                    const SizedBox(height: 6),
+                    ZenBarChart(
+                      bars: [
+                        for (final b in c.overview!.weeklyBars)
+                          (
+                            label: b['week_start'].toString().substring(8),
+                            value: (((b['distance_m'] as num?)?.toDouble() ?? 0) /
+                                    1000)
+                                .round(),
+                          ),
+                      ],
+                      highlightIndex: c.overview!.weeklyBars.length - 1,
+                      color: p.accent,
+                      format: (v) => '${v}k',
+                      height: 100,
+                    ),
+                  ],
+                  if (c.overview!.heatmap.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      '26-week consistency · ${c.overview!.eddingtonNeeded} more '
+                      '${c.overview!.eddingtonNextKm}km days for E=${c.overview!.eddingtonNextKm}',
+                      style: AppType.caption(p.textMuted, size: 11),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 3,
+                      runSpacing: 3,
+                      children: [
+                        for (final cell in c.overview!.heatmap.take(182))
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(2.5),
+                              color: switch ((cell['level'] as num?)?.toInt() ?? 0) {
+                                0 => p.textMuted.withValues(alpha: 0.12),
+                                1 => p.accent.withValues(alpha: 0.35),
+                                2 => p.accent.withValues(alpha: 0.60),
+                                3 => p.accent.withValues(alpha: 0.85),
+                                _ => p.good,
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+
+          if (c.achievements != null && c.achievements!.trophies.isNotEmpty) ...[
+            ZenSectionHeader(
+              'Trophy case',
+              subtitle:
+                  '${c.achievements!.trophies.where((t) => t['status'] == 'earned').length} earned',
+            ),
+            ZenCard(
+              child: Column(
+                children: [
+                  for (final t in c.achievements!.trophies.take(4))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(
+                        children: [
+                          Icon(
+                            t['status'] == 'earned'
+                                ? Icons.emoji_events_rounded
+                                : Icons.flag_outlined,
+                            size: 18,
+                            color: t['status'] == 'earned'
+                                ? p.highlight
+                                : p.textMuted,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('${t['title']}',
+                                    style: AppType.rowTitle(p.textPrimary)),
+                                Text('${t['detail'] ?? ''}',
+                                    style: AppType.caption(p.textMuted,
+                                        size: 11.5)),
+                              ],
+                            ),
+                          ),
+                          ZenBadge(
+                            t['status'] == 'earned'
+                                ? 'Earned'
+                                : '${t['progress_pct'] ?? 0}%',
+                            color: t['status'] == 'earned'
+                                ? p.good
+                                : p.textMuted,
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
 
           // ── Endurance VDOT, Shape & Heat-Adjusted Paces (Phase 3A) ─────
           if (c.pmcSnapshot != null) ...[
@@ -713,18 +878,29 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: ZenActionPill(
-                    icon: Icons.edit_note_rounded,
-                    label: sci.annotation != null
-                        ? 'Edit RPE / shoe / fueling'
-                        : 'Log RPE, shoe & fueling',
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      _openAnnotationDrawer(sci.canonicalId, sci.annotation);
-                    },
-                  ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ZenActionPill(
+                      icon: Icons.edit_note_rounded,
+                      label: sci.annotation != null
+                          ? 'Edit RPE / shoe / fueling'
+                          : 'Log RPE, shoe & fueling',
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        _openAnnotationDrawer(sci.canonicalId, sci.annotation);
+                      },
+                    ),
+                    ZenActionPill(
+                      icon: Icons.ios_share_rounded,
+                      label: 'Share sticker',
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        _openShareSticker(a, sci);
+                      },
+                    ),
+                  ],
                 ),
               ],
               const SizedBox(height: 12),
@@ -979,6 +1155,119 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
     carbsCtrl.dispose();
     fluidCtrl.dispose();
     notesCtrl.dispose();
+  }
+
+  Future<void> _openShareSticker(StravaActivity a, RunDeepDive sci) async {
+    final key = GlobalKey();
+    final p = context.palette;
+    final streak = c.overview?.allSportStreakWeeks ?? 0;
+
+    await showBlurredSheet<void>(
+      context,
+      title: 'Transparent share sticker',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              color: Colors.black.withValues(alpha: 0.35),
+            ),
+            child: RepaintBoundary(
+              key: key,
+              child: Container(
+                color: Colors.transparent,
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      a.name.toUpperCase(),
+                      style: AppType.label(Colors.white70, size: 11),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _km(a.distanceM.round()),
+                      style: AppType.numeric(Colors.white,
+                          size: 38, weight: 800),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'GAP ${_fmtPaceSec(sci.avgGapSecPerKm ?? (a.distanceM > 0 ? a.movingSec / (a.distanceM / 1000) : null))}',
+                          style: AppType.numeric(Colors.white,
+                              size: 14, weight: 650),
+                        ),
+                        const SizedBox(width: 14),
+                        Text(
+                          _dur(Duration(seconds: a.movingSec)),
+                          style: AppType.numeric(Colors.white70,
+                              size: 14, weight: 650),
+                        ),
+                        if (streak > 0) ...[
+                          const SizedBox(width: 14),
+                          Text(
+                            '${streak}w streak',
+                            style: AppType.label(p.highlight, size: 12),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Close'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: () async {
+                  try {
+                    final boundary = key.currentContext?.findRenderObject()
+                        as RenderRepaintBoundary?;
+                    if (boundary == null) return;
+                    final img = await boundary.toImage(pixelRatio: 3.0);
+                    final bytes = await img.toByteData(
+                        format: ui.ImageByteFormat.png);
+                    if (bytes == null) return;
+                    final out = File(
+                        '/data/user/0/com.huaband.app/files/sticker-${a.id}.png');
+                    await out.writeAsBytes(bytes.buffer.asUint8List());
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                            content: Text(
+                                'Saved 3x transparent PNG (${bytes.lengthInBytes ~/ 1024} KB)')),
+                      );
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Export failed: $e')),
+                      );
+                    }
+                  }
+                },
+                icon: const Icon(Icons.download_rounded, size: 17),
+                label: const Text('Save 3x PNG'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Future<bool> _confirmHide(WorkoutSummary w) async {

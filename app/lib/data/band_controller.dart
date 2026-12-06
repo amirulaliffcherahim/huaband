@@ -186,6 +186,8 @@ class BandController extends ChangeNotifier {
   PmcSnapshot? pmcSnapshot;
   HeatPacesSnapshot? heatPaces;
   List<ShoeItem> shoes = const [];
+  OverviewSnapshot? overview;
+  AchievementsSnapshot? achievements;
 
   // F3 - phone-assisted GPS
   Timer? _gpsTimer;
@@ -610,6 +612,10 @@ class BandController extends ChangeNotifier {
       if (hp != null) heatPaces = hp;
       final sh = await a.shoes(pairedMac ?? 'default');
       if (sh.isNotEmpty) shoes = sh;
+      final ov = await a.overview(pairedMac ?? 'default', range: '3M', sport: 'run');
+      if (ov != null) overview = ov;
+      final ach = await a.achievements(pairedMac ?? 'default');
+      if (ach != null) achievements = ach;
     } catch (e) {
       logger.logInfo('Strava/endurance fetch skipped: $e');
     }

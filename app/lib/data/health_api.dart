@@ -480,6 +480,27 @@ class HealthApi {
     ];
   }
 
+  Future<OverviewSnapshot?> overview(
+    String device, {
+    String range = '3M',
+    String sport = 'run',
+  }) async {
+    final m = await _request(
+      'GET',
+      _uri('/api/analytics/overview',
+          {'device': device, 'range': range, 'sport': sport}),
+    );
+    if (m == null) return null;
+    return OverviewSnapshot.fromJson(m);
+  }
+
+  Future<AchievementsSnapshot?> achievements(String device) async {
+    final m = await _request(
+        'GET', _uri('/api/analytics/achievements', {'device': device}));
+    if (m == null) return null;
+    return AchievementsSnapshot.fromJson(m);
+  }
+
   static int _sleepTs(SleepFrame f) {
     final b = f.timestampBytes;
     if (b.length >= 4) {
@@ -1133,4 +1154,82 @@ class ShoeItem {
         maxDistanceM: (m['max_distance_m'] as num?)?.toInt() ?? 700000,
         active: m['active'] != false,
       );
+}
+
+class OverviewSnapshot {
+  final int allSportStreakWeeks;
+  final int longestStreakWeeks;
+  final int runStreakWeeks;
+  final int eddingtonKm;
+  final int eddingtonNeeded;
+  final int eddingtonNextKm;
+  final List<Map<String, dynamic>> currentWeek;
+  final List<Map<String, dynamic>> weeklyBars;
+  final List<Map<String, dynamic>> heatmap;
+
+  const OverviewSnapshot({
+    this.allSportStreakWeeks = 0,
+    this.longestStreakWeeks = 0,
+    this.runStreakWeeks = 0,
+    this.eddingtonKm = 0,
+    this.eddingtonNeeded = 0,
+    this.eddingtonNextKm = 1,
+    this.currentWeek = const [],
+    this.weeklyBars = const [],
+    this.heatmap = const [],
+  });
+
+  factory OverviewSnapshot.fromJson(Map<String, dynamic> m) {
+    final st = (m['streaks'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final all = (st['all_sport'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final run = (st['running'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final ed = (m['eddington'] as Map?)?.cast<String, dynamic>() ?? const {};
+    return OverviewSnapshot(
+      allSportStreakWeeks: (all['current_weeks'] as num?)?.toInt() ?? 0,
+      longestStreakWeeks: (all['longest_weeks'] as num?)?.toInt() ?? 0,
+      runStreakWeeks: (run['current_weeks'] as num?)?.toInt() ?? 0,
+      eddingtonKm: (ed['number_km'] as num?)?.toInt() ?? 0,
+      eddingtonNeeded: (ed['runs_needed_for_next'] as num?)?.toInt() ?? 0,
+      eddingtonNextKm: (ed['next_target_km'] as num?)?.toInt() ?? 1,
+      currentWeek: ((m['current_week'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList(),
+      weeklyBars: ((m['weekly_bars'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList(),
+      heatmap: ((m['heatmap'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList(),
+    );
+  }
+}
+
+class AchievementsSnapshot {
+  final List<Map<String, dynamic>> trophies;
+  final Map<String, List<Map<String, dynamic>>> runMedals;
+
+  const AchievementsSnapshot({
+    this.trophies = const [],
+    this.runMedals = const {},
+  });
+
+  factory AchievementsSnapshot.fromJson(Map<String, dynamic> m) {
+    final rmRaw = (m['run_medals'] as Map?) ?? const {};
+    return AchievementsSnapshot(
+      trophies: ((m['trophies'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList(),
+      runMedals: {
+        for (final e in rmRaw.entries)
+          e.key.toString(): ((e.value as List?) ?? const [])
+              .whereType<Map>()
+              .map((x) => x.cast<String, dynamic>())
+              .toList(),
+      },
+    );
+  }
 }
