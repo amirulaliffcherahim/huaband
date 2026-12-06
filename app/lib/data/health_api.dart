@@ -176,6 +176,25 @@ class HealthApi {
         null;
   }
 
+  Future<bool> uploadHrv(
+    String device, {
+    required int ts,
+    required double rmssdMs,
+    required double lnRmssd,
+    required int validBeats,
+    double? avgSqi,
+  }) async {
+    return await _request('POST', _uri('/api/health/hrv'), body: {
+          'device': device,
+          'ts': ts,
+          'rmssd_ms': rmssdMs,
+          'ln_rmssd': lnRmssd,
+          'valid_beats': validBeats,
+          if (avgSqi != null) 'avg_sqi': avgSqi,
+        }) !=
+        null;
+  }
+
   Future<List<({WorkoutSummary summary, List<TrackPoint> track})>> workouts(
     String device, {
     int limit = 100,

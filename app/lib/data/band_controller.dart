@@ -1090,6 +1090,32 @@ class BandController extends ChangeNotifier {
       if (decodedSleepStages.isEmpty) {
         await downloadSequenceFile('sequence_data', days: 3);
       }
+      // Pull overnight RRI/SQI (0x10) when present -> SQI + 20% ectopic filter -> Plews HRV.
+      try {
+        final rriFile = await downloadSequenceFile(
+          'rrisqi_data.bin',
+          days: 1,
+        );
+        if (rriFile != null && rriFile.records.isNotEmpty) {
+          final beats = [
+            for (final r in rriFile.records)
+              ...decodeRriSqiEntries(r.details, startTimeSec: r.startTime),
+          ];
+          final hrv = computeRmssdFromRri(beats);
+          if (hrv != null) {
+            logger.logInfo(
+                'HRV (RRI/SQI): rMSSD=${hrv.rmssdMs}ms ln=${hrv.lnRmssd} (${hrv.validBeats} beats)');
+            await api?.uploadHrv(
+              pairedMac ?? 'default',
+              ts: nowSec,
+              rmssdMs: hrv.rmssdMs,
+              lnRmssd: hrv.lnRmssd,
+              validBeats: hrv.validBeats,
+              avgSqi: hrv.avgSqi,
+            );
+          }
+        }
+      } catch (_) {}
 
       // Persist locally first (instant), then push to hua-node.
       try {

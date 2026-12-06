@@ -153,6 +153,27 @@ void sleepAndStressTests() {
     expect(decodeHrvSamples(Uint8List.fromList([12, 0xFF, 40])), [12, null, 40]);
   });
 
+  test('RRI/SQI decoder filters low-SQI and >20% ectopic beats before rMSSD', () {
+    final raw = BytesBuilder();
+    void addBeat(int ms, int sqi) {
+      final bd = ByteData(3)
+        ..setUint16(0, ms, Endian.little)
+        ..setUint8(2, sqi);
+      raw.add(bd.buffer.asUint8List());
+    }
+    for (var i = 0; i < 14; i++) {
+      addBeat(i.isEven ? 900 : 940, 100);
+      if (i == 5) addBeat(1500, 0);   // low SQI -> dropped
+      if (i == 9) addBeat(1400, 100); // >20% ectopic -> dropped
+    }
+    final parsed = decodeRriSqiEntries(raw.toBytes(), startTimeSec: 1796500000);
+    final res = computeRmssdFromRri(parsed);
+    expect(res, isNotNull);
+    expect(res!.validBeats, 14);
+    expect(res.rmssdMs, closeTo(40.0, 0.5));
+    expect(res.lnRmssd, closeTo(3.689, 0.02));
+  });
+
   test('2C init packet uses top-level TLV tags (no 0x81 wrapper)', () {
     final params = ParamsProvider()..secretKey = Uint8List(32);
     final frames = FileDownloadInitPacket.encodeRequest(

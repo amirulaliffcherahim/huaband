@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../constants.dart';
@@ -24,7 +25,8 @@ class FileType2C {
 class DictType2C {
   static const int skinTemp = 400012;
   static const int sleepDetails = 700013; // 0x000AAE6D
-  static const int arrhythmia = 700004;
+  static const int arrhythmia = 700004;   // 0x000AAE64
+  static const int hrvDetails = 700021;   // 0x000AAE75
 }
 
 class FileDownloadInitPacket {
@@ -434,6 +436,79 @@ List<StressEntry> decodeStressEntries(Uint8List details) {
 List<int?> decodeHrvSamples(Uint8List details) => [
       for (final b in details) b == 0xFF ? null : b,
     ];
+
+/// One optical inter-beat interval (RRI in ms) paired with its signal quality
+/// index (`sqi`, where 0 = unusable motion/noise artifact).
+class RriSqiSample {
+  final int timestampSec;
+  final int rriMs;
+  final int sqi;
+
+  const RriSqiSample({
+    required this.timestampSec,
+    required this.rriMs,
+    required this.sqi,
+  });
+}
+
+/// Decode `rrisqi_data.bin` (`0x10`) payload into [RriSqiSample]s.
+/// Supports packed 3-byte `(u16 LE rri_ms, u8 sqi)` records when a raw detail
+/// blob is passed from a [SequenceRecord].
+List<RriSqiSample> decodeRriSqiEntries(
+  Uint8List details, {
+  int startTimeSec = 0,
+}) {
+  if (details.length < 3) return const [];
+  final view = ByteData.sublistView(details);
+  final out = <RriSqiSample>[];
+  var t = startTimeSec;
+  for (var i = 0; i + 3 <= details.length; i += 3) {
+    final rri = view.getUint16(i, Endian.little);
+    final sqi = details[i + 2];
+    if (rri >= 300 && rri <= 2000) {
+      out.add(RriSqiSample(timestampSec: t, rriMs: rri, sqi: sqi));
+      t += (rri / 1000).round().clamp(1, 3);
+    }
+  }
+  return out;
+}
+
+/// SQI-gated + 20% local 5-beat median ectopic filter -> rMSSD (ms) & ln(rMSSD).
+({double rmssdMs, double lnRmssd, int validBeats, double avgSqi})?
+    computeRmssdFromRri(List<RriSqiSample> samples, {int minSqi = 1}) {
+  final gated = [
+    for (final s in samples)
+      if (s.sqi >= minSqi && s.rriMs >= 300 && s.rriMs <= 2000) s,
+  ];
+  if (gated.length < 10) return null;
+
+  final clean = <int>[];
+  for (var i = 0; i < gated.length; i++) {
+    final lo = math.max(0, i - 2);
+    final hi = math.min(gated.length - 1, i + 2);
+    final win = [for (var j = lo; j <= hi; j++) gated[j].rriMs]..sort();
+    final med = win[win.length ~/ 2];
+    if ((gated[i].rriMs - med).abs() / med <= 0.20) {
+      clean.add(gated[i].rriMs);
+    }
+  }
+  if (clean.length < 10) return null;
+
+  var sumSq = 0.0;
+  for (var i = 1; i < clean.length; i++) {
+    final d = (clean[i] - clean[i - 1]).toDouble();
+    sumSq += d * d;
+  }
+  final rmssd = math.sqrt(sumSq / (clean.length - 1));
+  if (rmssd <= 0) return null;
+  final avgSqi = gated.fold<int>(0, (s, e) => s + e.sqi) / gated.length;
+  return (
+    rmssdMs: (rmssd * 10).round() / 10,
+    lnRmssd: (math.log(rmssd) * 1000).round() / 1000,
+    validBeats: clean.length,
+    avgSqi: (avgSqi * 10).round() / 10,
+  );
+}
 
 /// Convenience: decode a [SequenceFile] by its record summary codes.
 /// `0x03` is treated as sleep stages, anything else falls back to
