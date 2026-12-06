@@ -1749,6 +1749,23 @@ class BandController extends ChangeNotifier {
     return a.pushWorkoutToStrava(canonicalId, device: pairedMac ?? 'default');
   }
 
+  double? bodyHeightCm;
+  double? bodyWeightKg;
+
+  Future<void> setBodyMetrics({double? heightCm, double? weightKg}) async {
+    bodyHeightCm = heightCm;
+    bodyWeightKg = weightKg;
+    final a = api;
+    if (a == null) return;
+    await a.patchProfile({
+      if (heightCm != null) 'height_cm': heightCm,
+      if (weightKg != null) 'weight_kg': weightKg,
+    });
+    final pmc = await a.pmc(pairedMac ?? 'default', days: 90);
+    if (pmc != null) pmcSnapshot = pmc;
+    notifyListeners();
+  }
+
   Future<void> setOverviewFilter({String? granularity, String? range}) async {
     if (granularity != null) overviewGranularity = granularity;
     if (range != null) overviewRange = range;

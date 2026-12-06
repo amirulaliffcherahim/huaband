@@ -283,6 +283,25 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                       height: 126,
                     ),
                   ],
+                  if (c.overview!.elevActualM > 0) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Icon(Icons.terrain_rounded,
+                            size: 15, color: p.textSecondary),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Elevation  ${c.overview!.elevActualM} m actual',
+                          style: AppType.label(p.textSecondary, size: 12),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          '≈ ${c.overview!.elevEquivalentM} m heat-equivalent',
+                          style: AppType.label(p.highlight, size: 12),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (c.overview!.cumulative != null) ...[
                     const SizedBox(height: 14),
                     ZenCumulativeChart(curve: c.overview!.cumulative!),

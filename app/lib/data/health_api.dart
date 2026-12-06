@@ -518,6 +518,10 @@ class HealthApi {
     return OverviewSnapshot.fromJson(m);
   }
 
+  Future<Map<String, dynamic>?> patchProfile(Map<String, dynamic> patch) async {
+    return _request('PATCH', _uri('/api/profile'), body: patch);
+  }
+
   Future<RecordsSnapshot?> records(String device) async {
     final m = await _request(
         'GET', _uri('/api/analytics/records', {'device': device}));
@@ -959,6 +963,8 @@ class PmcSnapshot {
   final ({double? z1, double? z2, double? z3}) tid30dPct;
   final List<String> multiSignalFlags;
   final List<Map<String, dynamic>> series;
+  final double? bmiValue;
+  final String? bmiCategory;
 
   const PmcSnapshot({
     this.runCtl = 0,
@@ -974,6 +980,8 @@ class PmcSnapshot {
     this.tid30dPct = (z1: null, z2: null, z3: null),
     this.multiSignalFlags = const [],
     this.series = const [],
+    this.bmiValue,
+    this.bmiCategory,
   });
 
   factory PmcSnapshot.fromJson(Map<String, dynamic> m) {
@@ -1010,6 +1018,11 @@ class PmcSnapshot {
           .whereType<Map>()
           .map((e) => e.cast<String, dynamic>())
           .toList(),
+      bmiValue: ((latest['recovery'] as Map?)?['bmi'] as Map?)?['value'] is num
+          ? (((latest['recovery'] as Map)['bmi'] as Map)['value'] as num).toDouble()
+          : null,
+      bmiCategory: ((latest['recovery'] as Map?)?['bmi'] as Map?)?['category']
+          ?.toString(),
     );
   }
 }
@@ -1234,6 +1247,8 @@ class OverviewSnapshot {
   final int eddingtonNextKm;
   final List<Map<String, dynamic>> currentWeek;
   final List<Map<String, dynamic>> weeklyBars;
+  final int elevActualM;
+  final int elevEquivalentM;
   final CumulativeCurve? cumulative;
   final List<Map<String, dynamic>> heatmap;
 
@@ -1248,6 +1263,8 @@ class OverviewSnapshot {
     this.eddingtonNextKm = 1,
     this.currentWeek = const [],
     this.weeklyBars = const [],
+    this.elevActualM = 0,
+    this.elevEquivalentM = 0,
     this.cumulative,
     this.heatmap = const [],
   });
@@ -1258,6 +1275,7 @@ class OverviewSnapshot {
     final run = (st['running'] as Map?)?.cast<String, dynamic>() ?? const {};
     final ed = (m['eddington'] as Map?)?.cast<String, dynamic>() ?? const {};
     final cum = (m['cumulative'] as Map?)?.cast<String, dynamic>();
+    final elev = (m['elevation'] as Map?)?.cast<String, dynamic>() ?? const {};
     return OverviewSnapshot(
       granularity: m['granularity']?.toString() ?? 'week',
       range: m['range']?.toString() ?? '3M',
@@ -1275,6 +1293,8 @@ class OverviewSnapshot {
           .whereType<Map>()
           .map((e) => e.cast<String, dynamic>())
           .toList(),
+      elevActualM: (elev['actual_m'] as num?)?.toInt() ?? 0,
+      elevEquivalentM: (elev['equivalent_m'] as num?)?.toInt() ?? 0,
       cumulative: cum != null ? CumulativeCurve.fromJson(cum) : null,
       heatmap: ((m['heatmap'] as List?) ?? const [])
           .whereType<Map>()

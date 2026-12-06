@@ -129,6 +129,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   );
                 },
               ),
+              Divider(height: 1, color: p.cardBorder),
+              ZenRow(
+                title: 'Body & BMI',
+                subtitle: c.pmcSnapshot?.bmiValue != null
+                    ? 'BMI ${c.pmcSnapshot!.bmiValue!.toStringAsFixed(1)} · ${c.pmcSnapshot!.bmiCategory}'
+                    : 'Set height to track BMI weekly',
+                icon: Icons.monitor_weight_outlined,
+                iconColor: p.textSecondary,
+                onTap: () => _editBody(context),
+              ),
             ],
           ),
         ),
@@ -847,6 +857,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
         },
       ),
     );
+  }
+
+  Future<void> _editBody(BuildContext context) async {
+    final p = context.palette;
+    final heightCtrl =
+        TextEditingController(text: c.bodyHeightCm?.toString() ?? '');
+    final weightCtrl =
+        TextEditingController(text: c.bodyWeightKg?.toString() ?? '');
+    final ok = await showBlurredSheet<bool>(
+      context,
+      title: 'Body metrics',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Used for BMI. Weight syncs from your Strava athlete profile when set.',
+            style: AppType.body(p.textMuted, size: 12.5),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ZenField(
+                  controller: heightCtrl,
+                  label: 'Height (cm)',
+                  keyboardType: TextInputType.number,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ZenField(
+                  controller: weightCtrl,
+                  label: 'Weight (kg)',
+                  keyboardType: TextInputType.number,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Save'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _run(
+        () => c.setBodyMetrics(
+          heightCm: double.tryParse(heightCtrl.text.trim()),
+          weightKg: double.tryParse(weightCtrl.text.trim()),
+        ),
+        'Body metrics saved',
+      );
+    }
+    heightCtrl.dispose();
+    weightCtrl.dispose();
   }
 
   // ── Watchfaces ───────────────────────────────────────────────────────

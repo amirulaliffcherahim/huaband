@@ -313,6 +313,36 @@ class DashboardScreen extends StatelessWidget {
               ),
               const SizedBox(height: 14),
             ],
+            if (controller.pmcSnapshot?.bmiValue != null) ...[
+              const SizedBox(height: 14),
+              ZenCard(
+                child: Row(
+                  children: [
+                    Icon(Icons.monitor_weight_outlined,
+                        size: 18, color: p.textSecondary),
+                    const SizedBox(width: 10),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('BMI', style: AppType.rowTitle(p.textPrimary)),
+                        Text(
+                          controller.pmcSnapshot!.bmiCategory == 'healthy'
+                              ? 'Healthy range'
+                              : '${controller.pmcSnapshot!.bmiCategory}',
+                          style: AppType.caption(p.textMuted, size: 11.5),
+                        ),
+                      ],
+                    ),
+                    const Spacer(),
+                    Text(
+                      controller.pmcSnapshot!.bmiValue!.toStringAsFixed(1),
+                      style: AppType.numeric(p.textPrimary,
+                          size: 24, weight: 750),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             _PhysiologyCard(analytics: analytics, controller: controller),
             const SizedBox(height: 14),
             _PredictionsCard(analytics: analytics),
