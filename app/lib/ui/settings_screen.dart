@@ -1125,7 +1125,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (picked == null) return;
     await _run(() async {
       final ok = await c.installWatchfaceFromServer(picked);
-      if (!ok) throw Exception('upload failed');
+      if (!ok) {
+        throw Exception('$picked has no watchface payload — export it as '
+            'spec 2.y.z (286×482) in Theme Studio Pro');
+      }
     }, 'Installed ${picked.replaceAll('.hwt', '')}');
   }
 
