@@ -17,6 +17,7 @@ class RfcommHuaweiTransport implements HuaweiTransport {
   final _connectionController = StreamController<bool>.broadcast();
   StreamSubscription<dynamic>? _rxSub;
   Future<void> _writeQueue = Future.value();
+  DateTime lastRxAt = DateTime.now();
 
   RfcommHuaweiTransport({
     required this.mac,
@@ -34,6 +35,7 @@ class RfcommHuaweiTransport implements HuaweiTransport {
     _rxSub = _eventChannel.receiveBroadcastStream().listen(
       (dynamic data) {
         if (data is Uint8List) {
+          lastRxAt = DateTime.now();
           logger.logBytes('RX', data);
           _incomingController.add(data);
         }

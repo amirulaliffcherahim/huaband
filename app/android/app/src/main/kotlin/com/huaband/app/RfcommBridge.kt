@@ -95,6 +95,15 @@ object RfcommBridge {
                     "isUiActive" -> {
                         result.success(uiActive)
                     }
+                    "isBluetoothEnabled" -> {
+                        val on = try {
+                            val mgr = appCtx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+                            mgr.adapter?.isEnabled == true
+                        } catch (_: Exception) {
+                            false
+                        }
+                        result.success(on)
+                    }
                     "isBonded" -> {
                         val mac = call.argument<String>("mac") ?: ""
                         val ok = try {

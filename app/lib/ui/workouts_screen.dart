@@ -404,7 +404,18 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   ],
                   if (c.overview!.cumulative != null) ...[
                     const SizedBox(height: 14),
-                    ZenCumulativeChart(curve: c.overview!.cumulative!),
+                    ZenCumulativeChart(
+                      curve: c.overview!.cumulative!,
+                      weeklyTotals: [
+                        for (final b in c.overview!.weeklyBars)
+                          (
+                            label:
+                                (b['label'] ?? b['week_start'] ?? '').toString(),
+                            value: ((b['distance_m'] as num?)?.toDouble() ?? 0) /
+                                1000,
+                          ),
+                      ],
+                    ),
                   ],
                   if (c.overview!.heatmap.isNotEmpty) ...[
                     const SizedBox(height: 14),

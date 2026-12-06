@@ -1236,11 +1236,13 @@ class ZenScrollableBarChart extends StatelessWidget {
 /// with exact delta computed at Day k.
 class ZenCumulativeChart extends StatelessWidget {
   final CumulativeCurve curve;
+  final List<({String label, double value})> weeklyTotals;
   final double height;
 
   const ZenCumulativeChart({
     super.key,
     required this.curve,
+    this.weeklyTotals = const [],
     this.height = 120,
   });
 
@@ -1248,6 +1250,13 @@ class ZenCumulativeChart extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final ahead = curve.deltaKm >= 0;
+    final nonZeroWeeks = weeklyTotals.where((w) => w.value > 0).toList();
+    final peakWeek = nonZeroWeeks.isEmpty
+        ? null
+        : nonZeroWeeks.reduce((a, b) => a.value >= b.value ? a : b);
+    final totalWeeklyKm =
+        weeklyTotals.fold<double>(0, (sum, w) => sum + w.value);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1283,9 +1292,87 @@ class ZenCumulativeChart extends StatelessWidget {
             ),
           ),
         ),
+        if (weeklyTotals.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Text(
+                'Weekly total (${weeklyTotals.length}w)',
+                style: AppType.label(p.textMuted, size: 11.5),
+              ),
+              const Spacer(),
+              Text(
+                '${totalWeeklyKm.toStringAsFixed(1)} km'
+                '${peakWeek != null ? ' · peak ${peakWeek.value.toStringAsFixed(1)} km' : ''}',
+                style: AppType.numeric(p.chartPace, size: 11.5, weight: 650),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 54,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: _WeeklyTotalMiniPainter(
+                bars: weeklyTotals,
+                barColor: p.chartPace,
+                latestColor: p.accent,
+                gridColor: p.textMuted.withValues(alpha: 0.14),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
+}
+
+class _WeeklyTotalMiniPainter extends CustomPainter {
+  final List<({String label, double value})> bars;
+  final Color barColor;
+  final Color latestColor;
+  final Color gridColor;
+
+  _WeeklyTotalMiniPainter({
+    required this.bars,
+    required this.barColor,
+    required this.latestColor,
+    required this.gridColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (bars.isEmpty) return;
+    final n = bars.length;
+    final maxV = math.max(1.0, bars.map((b) => b.value).reduce(math.max));
+    final gp = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(0, size.height - 1),
+        Offset(size.width, size.height - 1), gp);
+
+    const gap = 3.0;
+    final bw = math.max(2.0, (size.width - (n - 1) * gap) / n);
+    final pBase = Paint()..color = barColor.withValues(alpha: 0.72);
+    final pLast = Paint()..color = latestColor;
+    for (var i = 0; i < n; i++) {
+      final frac = (bars[i].value / maxV).clamp(0.04, 1.0);
+      final bh = frac * (size.height - 4);
+      final x = i * (bw + gap);
+      final y = size.height - bh - 1;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(x, y, bw, bh), const Radius.circular(3)),
+        i == n - 1 ? pLast : pBase,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _WeeklyTotalMiniPainter old) =>
+      old.bars != bars ||
+      old.barColor != barColor ||
+      old.latestColor != latestColor;
 }
 
 class _CumulativePainter extends CustomPainter {
@@ -1421,25 +1508,35 @@ class ZenHeatmap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    return RepaintBoundary(
-      child: SizedBox(
-        height: height,
-        width: double.infinity,
-        child: CustomPaint(
-          isComplex: true,
-          willChange: false,
-          painter: _HeatmapPainter(
-            levels: levels,
-            palette: [
-              p.textMuted.withValues(alpha: 0.12),
-              p.accent.withValues(alpha: 0.35),
-              p.accent.withValues(alpha: 0.60),
-              p.accent.withValues(alpha: 0.85),
-              p.good,
-            ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const rows = 7;
+        const gap = 3.0;
+        final cols = (levels.length / rows).ceil().clamp(1, 52);
+        final w = constraints.maxWidth.isFinite ? constraints.maxWidth : 340.0;
+        final cell = ((w - (cols - 1) * gap) / cols).clamp(4.0, 28.0);
+        final computedH = rows * cell + (rows - 1) * gap;
+        return RepaintBoundary(
+          child: SizedBox(
+            height: computedH,
+            width: double.infinity,
+            child: CustomPaint(
+              isComplex: true,
+              willChange: false,
+              painter: _HeatmapPainter(
+                levels: levels,
+                palette: [
+                  p.textMuted.withValues(alpha: 0.12),
+                  p.accent.withValues(alpha: 0.35),
+                  p.accent.withValues(alpha: 0.60),
+                  p.accent.withValues(alpha: 0.85),
+                  p.good,
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -1456,10 +1553,7 @@ class _HeatmapPainter extends CustomPainter {
     const rows = 7;
     final cols = (levels.length / rows).ceil().clamp(1, 52);
     const gap = 3.0;
-    final cell = math.min(
-      (size.width - (cols - 1) * gap) / cols,
-      (size.height - (rows - 1) * gap) / rows,
-    );
+    final cell = (size.width - (cols - 1) * gap) / cols;
     if (cell <= 1) return;
     final paints = [for (final c in palette) Paint()..color = c];
     for (var i = 0; i < levels.length; i++) {

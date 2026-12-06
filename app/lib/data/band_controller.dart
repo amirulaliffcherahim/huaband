@@ -391,9 +391,14 @@ class BandController extends ChangeNotifier {
             stage != HandshakeStage.failed)) {
       return;
     }
-    // Skip when the OS has no bond for this MAC (e.g. no band nearby). Otherwise
-    // ensureBondedIfNeeded would sit in createBond for 30 s and freeze the UI.
+    // Skip when Bluetooth is off or OS has no bond for this MAC.
     try {
+      final btOn =
+          await _methodChannel.invokeMethod<bool>('isBluetoothEnabled') ?? true;
+      if (!btOn) {
+        logger.logInfo('Auto-sync paused: Bluetooth is off');
+        return;
+      }
       final bonded = await _methodChannel
               .invokeMethod<bool>('isBonded', {'mac': pairedMac}) ??
           false;
@@ -1049,8 +1054,19 @@ class BandController extends ChangeNotifier {
 
   void _startKeepalive() {
     _keepaliveTimer?.cancel();
-    _keepaliveTimer = Timer.periodic(const Duration(seconds: 45), (_) async {
-      if (stage != HandshakeStage.connected || isSyncing || _connecting) return;
+    _keepaliveTimer = Timer.periodic(const Duration(minutes: 3), (_) async {
+      if (stage != HandshakeStage.connected ||
+          isSyncing ||
+          isLoadingWorkouts ||
+          isLoadingWatchfaces ||
+          _connecting) {
+        return;
+      }
+      final t = _transport;
+      if (t is RfcommHuaweiTransport &&
+          DateTime.now().difference(t.lastRxAt).inSeconds < 120) {
+        return; // Active traffic recently observed; no need to wake radio.
+      }
       final client = _syncClient;
       if (client == null) return;
       try {
@@ -1075,7 +1091,9 @@ class BandController extends ChangeNotifier {
     if (headless || _manualDisconnect || pairedMac == null) return;
     if (_reconnectTimer?.isActive ?? false) return;
     const delays = [1, 3, 6, 15, 30];
-    final sec = delays[_reconnectAttempts.clamp(0, delays.length - 1)];
+    final sec = _reconnectAttempts >= 10
+        ? 120
+        : delays[_reconnectAttempts.clamp(0, delays.length - 1)];
     _reconnectAttempts++;
     logger.logInfo('Scheduling RFCOMM reconnect in ${sec}s (attempt $_reconnectAttempts)');
     _reconnectTimer = Timer(Duration(seconds: sec), () async {
@@ -1085,6 +1103,15 @@ class BandController extends ChangeNotifier {
           pairedMac == null) {
         return;
       }
+      try {
+        final btOn =
+            await _methodChannel.invokeMethod<bool>('isBluetoothEnabled') ??
+                true;
+        if (!btOn) {
+          _scheduleReconnect();
+          return;
+        }
+      } catch (_) {}
       await _autoConnectAndSync();
     });
   }
