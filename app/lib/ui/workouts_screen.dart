@@ -10,6 +10,7 @@ import 'design/app_colors.dart';
 import 'design/app_typography.dart';
 import 'design/blurred_sheet.dart';
 import 'design/zen_card.dart';
+import 'design/zen_charts.dart';
 import 'widgets/band_status_pill.dart';
 
 /// Activity: the workout and run-planning hub.
@@ -161,6 +162,96 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               ],
             ),
           ),
+
+          // ── Endurance VDOT, Shape & Heat-Adjusted Paces (Phase 3A) ─────
+          if (c.pmcSnapshot != null) ...[
+            ZenSectionHeader(
+              'Endurance & paces',
+              subtitle: c.heatPaces?.dewPointC != null
+                  ? 'VDOT ${c.pmcSnapshot!.vdotCurrent?.toStringAsFixed(1) ?? '—'} · '
+                      'Td ${c.heatPaces!.dewPointC!.toStringAsFixed(1)}°C '
+                      '(+${c.heatPaces!.heatPenaltyPct.toStringAsFixed(1)}%)'
+                  : 'Calibrated from real runs',
+            ),
+            ZenCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      ZenStat(
+                          c.pmcSnapshot!.vdotCurrent?.toStringAsFixed(1) ?? '—',
+                          'VDOT'),
+                      const SizedBox(width: 18),
+                      ZenStat(
+                          c.pmcSnapshot!.hmShapePct != null
+                              ? '${c.pmcSnapshot!.hmShapePct!.toStringAsFixed(0)}%'
+                              : '—',
+                          'HM shape'),
+                      const SizedBox(width: 18),
+                      ZenStat(c.pmcSnapshot!.runTsb.toStringAsFixed(1), 'TSB'),
+                      const Spacer(),
+                      ZenStat(
+                          c.pmcSnapshot!.monotony7d.toStringAsFixed(2),
+                          'monotony'),
+                    ],
+                  ),
+                  if (c.pmcSnapshot!.predictionsSec.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final e in const [
+                          ('5k', '5K'),
+                          ('10k', '10K'),
+                          ('hm', 'HM'),
+                        ])
+                          if (c.pmcSnapshot!.predictionsSec[e.$1] != null)
+                            ZenBadge(
+                              '${e.$2} ${_dur(Duration(seconds: c.pmcSnapshot!.predictionsSec[e.$1]!))}',
+                              color: p.accent,
+                            ),
+                      ],
+                    ),
+                  ],
+                  if (c.pmcSnapshot!.tid30dPct.z1 != null) ...[
+                    const SizedBox(height: 14),
+                    Text('30-day intensity distribution (Seiler 3-zone)',
+                        style: AppType.label(p.textMuted, size: 11.5)),
+                    const SizedBox(height: 6),
+                    ZenTidBar(
+                      z1Pct: c.pmcSnapshot!.tid30dPct.z1 ?? 0,
+                      z2Pct: c.pmcSnapshot!.tid30dPct.z2 ?? 0,
+                      z3Pct: c.pmcSnapshot!.tid30dPct.z3 ?? 0,
+                    ),
+                  ],
+                  if (c.heatPaces != null && c.heatPaces!.zones.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Text('Today\'s heat-adjusted pace zones',
+                        style: AppType.label(p.textMuted, size: 11.5)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final z in const ['E', 'M', 'T', 'I'])
+                          if (c.heatPaces!.zones[z] != null)
+                            ZenBadge(
+                              '$z · ${_fmtPaceBand(c.heatPaces!.zones[z]!.adjustedSecPerKm)}',
+                              color: z == 'E'
+                                  ? p.good
+                                  : z == 'T' || z == 'I'
+                                      ? p.highlight
+                                      : p.accent,
+                            ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
 
           // ── Strava History, PRs & Gear ─────────────────────────────────
           if (st != null && (st.allRunCount > 0 || st.gear.isNotEmpty)) ...[
@@ -549,16 +640,31 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
     return "$m'${s.toString().padLeft(2, '0')}\"/km";
   }
 
+  String _fmtPaceBand(List<int> band) {
+    if (band.length < 2) return '—';
+    String f(int s) => "${s ~/ 60}'${(s % 60).toString().padLeft(2, '0')}\"";
+    return '${f(band[0])}–${f(band[1])}';
+  }
+
+  String _fmtPaceSec(double? secPerKm) {
+    if (secPerKm == null || secPerKm <= 0) return '—';
+    final s = secPerKm.round();
+    return "${s ~/ 60}'${(s % 60).toString().padLeft(2, '0')}\"/km";
+  }
+
   Future<void> _showStravaDetail(StravaActivity a) async {
     final p = context.palette;
     final detailFuture = c.fetchStravaActivityDetail(a.id);
+    final scienceFuture = c.fetchRunDeepDive(a.id);
     await showBlurredSheet<void>(
       context,
       title: a.name,
-      builder: (_) => FutureBuilder<StravaActivityDetail?>(
-        future: detailFuture,
+      builder: (_) => FutureBuilder<(StravaActivityDetail?, RunDeepDive?)>(
+        future: Future.wait([detailFuture, scienceFuture])
+            .then((v) => (v[0] as StravaActivityDetail?, v[1] as RunDeepDive?)),
         builder: (ctx, snap) {
-          final det = snap.data;
+          final det = snap.data?.$1;
+          final sci = snap.data?.$2;
           final gear = c.stravaStats?.gear
               .where((g) => g.id == a.gearId)
               .firstOrNull;
@@ -580,6 +686,47 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   ZenStat(_stravaPace(a), 'pace'),
                 ],
               ),
+              if (sci != null && sci.scrubPoints.length >= 2) ...[
+                const SizedBox(height: 14),
+                ZenRunScrubChart(points: sci.scrubPoints),
+              ],
+              if (sci != null) ...[
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 8,
+                  children: [
+                    if (sci.avgGapSecPerKm != null)
+                      ZenStat(_fmtPaceSec(sci.avgGapSecPerKm), 'GAP'),
+                    if (sci.efGap != null)
+                      ZenStat(sci.efGap!.toStringAsFixed(2), 'EF'),
+                    if (sci.decouplingPct != null)
+                      ZenStat(
+                        '${sci.decouplingPct!.toStringAsFixed(1)}%',
+                        'decoupling (${sci.decouplingRating ?? ''})',
+                      ),
+                    if (sci.trimp != null)
+                      ZenStat(sci.trimp!.toStringAsFixed(0), 'TRIMP'),
+                    if (sci.cadenceLockPct > 0)
+                      ZenStat('${sci.cadenceLockPct.toStringAsFixed(0)}%',
+                          'cad-lock'),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ZenActionPill(
+                    icon: Icons.edit_note_rounded,
+                    label: sci.annotation != null
+                        ? 'Edit RPE / shoe / fueling'
+                        : 'Log RPE, shoe & fueling',
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _openAnnotationDrawer(sci.canonicalId, sci.annotation);
+                    },
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               Wrap(
                 spacing: 16,
@@ -653,6 +800,178 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
         },
       ),
     );
+  }
+
+  Future<void> _openAnnotationDrawer(
+    String canonicalId,
+    Map<String, dynamic>? existing,
+  ) async {
+    String category = existing?['category']?.toString() ?? 'easy';
+    String? plannedZone = existing?['planned_zone']?.toString();
+    String? shoeId = existing?['shoe_id']?.toString();
+    double rpe = ((existing?['rpe'] as num?)?.toDouble() ?? 5).clamp(1, 10);
+    final fuel = (existing?['fueling'] as Map?)?.cast<String, dynamic>();
+    final carbsCtrl =
+        TextEditingController(text: '${fuel?['carbs_g'] ?? ''}');
+    final fluidCtrl =
+        TextEditingController(text: '${fuel?['fluid_ml'] ?? ''}');
+    final notesCtrl =
+        TextEditingController(text: existing?['notes']?.toString() ?? '');
+    final p = context.palette;
+
+    final saved = await showBlurredSheet<bool>(
+      context,
+      title: 'Post-run log',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Category', style: AppType.label(p.textMuted, size: 11.5)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final cat in const [
+                  'easy',
+                  'long_run',
+                  'tempo',
+                  'intervals',
+                  'race',
+                  'strength',
+                ])
+                  ChoiceChip(
+                    label: Text(cat.replaceAll('_', ' ')),
+                    selected: category == cat,
+                    onSelected: (_) => setLocal(() => category = cat),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text('Planned VDOT zone',
+                style: AppType.label(p.textMuted, size: 11.5)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final z in const ['E', 'M', 'T', 'I', 'R'])
+                  ChoiceChip(
+                    label: Text(z),
+                    selected: plannedZone == z,
+                    onSelected: (sel) =>
+                        setLocal(() => plannedZone = sel ? z : null),
+                  ),
+              ],
+            ),
+            if (c.shoes.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text('Shoe', style: AppType.label(p.textMuted, size: 11.5)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final s in c.shoes)
+                    ChoiceChip(
+                      label: Text(s.name),
+                      selected: shoeId == s.shoeId,
+                      onSelected: (sel) =>
+                          setLocal(() => shoeId = sel ? s.shoeId : null),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Text('RPE (Session effort)',
+                    style: AppType.label(p.textMuted, size: 11.5)),
+                const Spacer(),
+                Text('${rpe.round()} / 10',
+                    style: AppType.numeric(p.textPrimary,
+                        size: 13, weight: 700)),
+              ],
+            ),
+            Slider(
+              value: rpe,
+              min: 1,
+              max: 10,
+              divisions: 9,
+              label: '${rpe.round()}',
+              onChanged: (v) => setLocal(() => rpe = v),
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: carbsCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Carbs (g)'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: fluidCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Fluid (ml)'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: notesCtrl,
+              decoration: const InputDecoration(labelText: 'Notes'),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      final carbs = int.tryParse(carbsCtrl.text.trim());
+      final fluid = int.tryParse(fluidCtrl.text.trim());
+      final ok = await c.saveWorkoutAnnotation({
+        'canonical_id': canonicalId,
+        'category': category,
+        'planned_zone': plannedZone,
+        'is_race_effort': category == 'race',
+        if (shoeId != null) 'shoe_id': shoeId,
+        'rpe': rpe.round(),
+        if (carbs != null || fluid != null)
+          'fueling': {
+            if (carbs != null) 'carbs_g': carbs,
+            if (fluid != null) 'fluid_ml': fluid,
+          },
+        'notes': notesCtrl.text.trim(),
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content:
+                  Text(ok ? 'Run log saved & recomputed' : 'Save failed')),
+        );
+      }
+    }
+    carbsCtrl.dispose();
+    fluidCtrl.dispose();
+    notesCtrl.dispose();
   }
 
   Future<bool> _confirmHide(WorkoutSummary w) async {

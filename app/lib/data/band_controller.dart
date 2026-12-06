@@ -179,10 +179,13 @@ class BandController extends ChangeNotifier {
   bool use24h = true;
   bool standReminder = true;
 
-  // Strava real historical sport data (from hua-node /api/strava/*)
+  // Strava real historical sport data & Phase 1 endurance analytics
   StravaStatsSnapshot? stravaStats;
   List<StravaActivity> stravaActivities = const [];
   bool stravaSyncing = false;
+  PmcSnapshot? pmcSnapshot;
+  HeatPacesSnapshot? heatPaces;
+  List<ShoeItem> shoes = const [];
 
   // F3 - phone-assisted GPS
   Timer? _gpsTimer;
@@ -594,15 +597,21 @@ class BandController extends ChangeNotifier {
         }
       }
     }
-    // Pull real historical Strava sport data (never overwrites band workouts or
-    // gets discarded when band cache resets).
+    // Pull real historical Strava sport data & Phase 1 endurance analytics
+    // (never overwrites band workouts or gets discarded when band cache resets).
     try {
       final st = await a.stravaStats();
       if (st != null) stravaStats = st;
       final acts = await a.stravaActivities(limit: 100);
       if (acts.isNotEmpty) stravaActivities = acts;
+      final pmc = await a.pmc(pairedMac ?? 'default', days: 90);
+      if (pmc != null) pmcSnapshot = pmc;
+      final hp = await a.heatPaces(pairedMac ?? 'default', tempC: 29.4, rhPct: 78);
+      if (hp != null) heatPaces = hp;
+      final sh = await a.shoes(pairedMac ?? 'default');
+      if (sh.isNotEmpty) shoes = sh;
     } catch (e) {
-      logger.logInfo('Strava fetch skipped: $e');
+      logger.logInfo('Strava/endurance fetch skipped: $e');
     }
     logger.logInfo('hua-node: ${healthSummary?.daily.length ?? 0} days, '
         '${healthSummary?.sampleCount ?? 0} samples, '
@@ -1666,6 +1675,26 @@ class BandController extends ChangeNotifier {
     final a = api;
     if (a == null) return null;
     return a.stravaActivityDetail(id);
+  }
+
+  Future<RunDeepDive?> fetchRunDeepDive(String id) async {
+    final a = api;
+    if (a == null) return null;
+    return a.runAnalytics(id, device: pairedMac ?? 'default');
+  }
+
+  Future<bool> saveWorkoutAnnotation(Map<String, dynamic> payload) async {
+    final a = api;
+    if (a == null) return false;
+    final ok = await a.annotateWorkout(payload);
+    if (ok) {
+      final pmc = await a.pmc(pairedMac ?? 'default', days: 90);
+      if (pmc != null) pmcSnapshot = pmc;
+      final sh = await a.shoes(pairedMac ?? 'default');
+      if (sh.isNotEmpty) shoes = sh;
+      notifyListeners();
+    }
+    return ok;
   }
 
   /// Push Strava athlete profile (weight/sex) to the band via `07/02`.

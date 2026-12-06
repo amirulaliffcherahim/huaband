@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../data/health_api.dart';
 import 'app_colors.dart';
 import 'app_typography.dart';
 
@@ -264,4 +265,342 @@ class ZenStageChart extends StatelessWidget {
     }
     return out;
   }
+}
+
+/// Seiler 3-Zone Training Intensity Distribution stacked bar (Z1 Easy / Z2 Mod / Z3 Hard).
+class ZenTidBar extends StatelessWidget {
+  final double z1Pct;
+  final double z2Pct;
+  final double z3Pct;
+
+  const ZenTidBar({
+    super.key,
+    required this.z1Pct,
+    required this.z2Pct,
+    required this.z3Pct,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final tot = (z1Pct + z2Pct + z3Pct).clamp(1.0, 200.0);
+    final f1 = (z1Pct / tot).clamp(0.0, 1.0);
+    final f2 = (z2Pct / tot).clamp(0.0, 1.0);
+    final f3 = (z3Pct / tot).clamp(0.0, 1.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: SizedBox(
+            height: 10,
+            child: Row(
+              children: [
+                if (f1 > 0)
+                  Expanded(
+                    flex: (f1 * 1000).round().clamp(1, 1000),
+                    child: Container(color: p.good),
+                  ),
+                if (f2 > 0)
+                  Expanded(
+                    flex: (f2 * 1000).round().clamp(1, 1000),
+                    child: Container(color: p.highlight),
+                  ),
+                if (f3 > 0)
+                  Expanded(
+                    flex: (f3 * 1000).round().clamp(1, 1000),
+                    child: Container(color: Brand.zoneTones[4]),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            _dot(p.good, 'Easy ${z1Pct.toStringAsFixed(0)}%', p.textMuted),
+            const SizedBox(width: 12),
+            _dot(p.highlight, 'Mod ${z2Pct.toStringAsFixed(0)}%', p.textMuted),
+            const SizedBox(width: 12),
+            _dot(Brand.zoneTones[4], 'Hard ${z3Pct.toStringAsFixed(0)}%', p.textMuted),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _dot(Color c, String label, Color textColor) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Text(label, style: AppType.caption(textColor, size: 11)),
+        ],
+      );
+}
+
+/// Interactive multi-track run scrub chart:
+/// Elevation area fill + GAP pace line + HR line + cadence-lock highlight.
+class ZenRunScrubChart extends StatefulWidget {
+  final List<RunScrubPoint> points;
+  final double height;
+
+  const ZenRunScrubChart({
+    super.key,
+    required this.points,
+    this.height = 170,
+  });
+
+  @override
+  State<ZenRunScrubChart> createState() => _ZenRunScrubChartState();
+}
+
+class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
+  int? _activeIdx;
+
+  String _fmtPace(double? secPerKm) {
+    if (secPerKm == null || secPerKm <= 0 || secPerKm > 1200) return '—';
+    final s = secPerKm.round();
+    return "${s ~/ 60}'${(s % 60).toString().padLeft(2, '0')}\"";
+  }
+
+  void _updateScrub(Offset local, double width) {
+    if (widget.points.isEmpty || width <= 0) return;
+    final frac = (local.dx / width).clamp(0.0, 1.0);
+    final idx = (frac * (widget.points.length - 1)).round();
+    if (idx != _activeIdx) setState(() => _activeIdx = idx);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    if (widget.points.length < 2) {
+      return SizedBox(
+        height: 60,
+        child: Center(
+          child: Text('No time-series stream',
+              style: AppType.caption(p.textMuted, size: 12)),
+        ),
+      );
+    }
+    final active = _activeIdx != null ? widget.points[_activeIdx!] : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            _legendDot(p.accent, 'GAP'),
+            const SizedBox(width: 10),
+            _legendDot(Brand.zoneTones[4], 'HR'),
+            const SizedBox(width: 10),
+            _legendDot(p.textMuted.withValues(alpha: 0.45), 'Elev'),
+            const Spacer(),
+            if (active != null)
+              Text(
+                '${(active.distM / 1000).toStringAsFixed(2)}km · '
+                'GAP ${_fmtPace(active.gapSecPerKm)} · '
+                '${active.hrBpm != null ? '${active.hrBpm!.round()}bpm' : '—'}',
+                style: AppType.numeric(p.textPrimary, size: 11, weight: 640),
+              )
+            else
+              Text('Drag to inspect',
+                  style: AppType.caption(p.textMuted, size: 10.5)),
+          ],
+        ),
+        const SizedBox(height: 8),
+        LayoutBuilder(
+          builder: (ctx, box) => GestureDetector(
+            onHorizontalDragStart: (d) => _updateScrub(d.localPosition, box.maxWidth),
+            onHorizontalDragUpdate: (d) => _updateScrub(d.localPosition, box.maxWidth),
+            onHorizontalDragEnd: (_) => setState(() => _activeIdx = null),
+            onTapDown: (d) => _updateScrub(d.localPosition, box.maxWidth),
+            child: SizedBox(
+              height: widget.height,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _RunScrubPainter(
+                  points: widget.points,
+                  activeIdx: _activeIdx,
+                  gapColor: p.accent,
+                  hrColor: Brand.zoneTones[4],
+                  elevColor: p.textMuted.withValues(alpha: p.isDark ? 0.16 : 0.14),
+                  suspectColor: p.highlight.withValues(alpha: 0.22),
+                  gridColor: p.textMuted.withValues(alpha: 0.14),
+                  cursorColor: p.textPrimary.withValues(alpha: 0.5),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _legendDot(Color c, String label) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+          const SizedBox(width: 4),
+          Text(label, style: AppType.caption(context.palette.textMuted, size: 10.5)),
+        ],
+      );
+}
+
+class _RunScrubPainter extends CustomPainter {
+  final List<RunScrubPoint> points;
+  final int? activeIdx;
+  final Color gapColor;
+  final Color hrColor;
+  final Color elevColor;
+  final Color suspectColor;
+  final Color gridColor;
+  final Color cursorColor;
+
+  _RunScrubPainter({
+    required this.points,
+    required this.activeIdx,
+    required this.gapColor,
+    required this.hrColor,
+    required this.elevColor,
+    required this.suspectColor,
+    required this.gridColor,
+    required this.cursorColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = points.length;
+    if (n < 2) return;
+    final w = size.width;
+    final h = size.height;
+
+    // Subtle horizontal gridlines
+    final gp = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+    for (final frac in const [0.25, 0.5, 0.75]) {
+      canvas.drawLine(Offset(0, h * frac), Offset(w, h * frac), gp);
+    }
+
+    double xOf(int i) => (i / (n - 1)) * w;
+
+    // 1. Cadence-lock suspect highlight bands
+    final sp = Paint()..color = suspectColor;
+    for (var i = 0; i < n; i++) {
+      if (points[i].hrSuspect) {
+        final x1 = xOf(i);
+        final x2 = i + 1 < n ? xOf(i + 1) : w;
+        canvas.drawRect(Rect.fromLTRB(x1, 0, x2, h), sp);
+      }
+    }
+
+    // 2. Elevation area fill (bottom 55% of canvas)
+    final alts = points.map((p) => p.altM).whereType<double>().toList();
+    if (alts.length >= 2) {
+      final minA = alts.reduce(math.min);
+      final maxA = alts.reduce(math.max);
+      final spanA = math.max(5.0, maxA - minA);
+      final path = Path()..moveTo(0, h);
+      for (var i = 0; i < n; i++) {
+        final a = points[i].altM;
+        if (a == null) continue;
+        final y = h - ((a - minA) / spanA) * (h * 0.45) - 4;
+        path.lineTo(xOf(i), y);
+      }
+      path
+        ..lineTo(w, h)
+        ..close();
+      canvas.drawPath(path, Paint()..color = elevColor);
+    }
+
+    // 3. GAP pace line (faster = higher on chart -> invert sec/km)
+    final gaps = points
+        .map((p) => p.gapSecPerKm)
+        .whereType<double>()
+        .where((v) => v > 150 && v < 900)
+        .toList();
+    if (gaps.length >= 2) {
+      final minG = gaps.reduce(math.min);
+      final maxG = gaps.reduce(math.max);
+      final spanG = math.max(30.0, maxG - minG);
+      final path = Path();
+      var started = false;
+      for (var i = 0; i < n; i++) {
+        final g = points[i].gapSecPerKm;
+        if (g == null || g <= 150 || g >= 900) continue;
+        final y = 8 + ((g - minG) / spanG) * (h - 20);
+        if (!started) {
+          path.moveTo(xOf(i), y);
+          started = true;
+        } else {
+          path.lineTo(xOf(i), y);
+        }
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = gapColor
+          ..strokeWidth = 2.0
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    // 4. HR line
+    final hrs = points
+        .map((p) => p.hrBpm)
+        .whereType<double>()
+        .where((v) => v > 40 && v < 220)
+        .toList();
+    if (hrs.length >= 2) {
+      final minH = math.max(60.0, hrs.reduce(math.min) - 5);
+      final maxH = math.min(210.0, hrs.reduce(math.max) + 5);
+      final spanH = math.max(20.0, maxH - minH);
+      final path = Path();
+      var started = false;
+      for (var i = 0; i < n; i++) {
+        final hr = points[i].hrBpm;
+        if (hr == null || hr <= 40 || hr >= 220) continue;
+        final y = h - 10 - ((hr - minH) / spanH) * (h - 20);
+        if (!started) {
+          path.moveTo(xOf(i), y);
+          started = true;
+        } else {
+          path.lineTo(xOf(i), y);
+        }
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = hrColor
+          ..strokeWidth = 1.8
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    // 5. Active scrub cursor
+    if (activeIdx != null && activeIdx! >= 0 && activeIdx! < n) {
+      final x = xOf(activeIdx!);
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, h),
+        Paint()
+          ..color = cursorColor
+          ..strokeWidth = 1.2,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RunScrubPainter old) =>
+      old.points != points || old.activeIdx != activeIdx;
 }

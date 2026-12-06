@@ -409,6 +409,52 @@ class HealthApi {
     return m?['ok'] == true;
   }
 
+  Future<PmcSnapshot?> pmc(String device, {int days = 90}) async {
+    final m = await _request(
+        'GET', _uri('/api/analytics/pmc', {'device': device, 'days': '$days'}));
+    if (m == null) return null;
+    return PmcSnapshot.fromJson(m);
+  }
+
+  Future<HeatPacesSnapshot?> heatPaces(
+    String device, {
+    double? tempC,
+    double? rhPct,
+  }) async {
+    final q = <String, String>{
+      'device': device,
+      if (tempC != null) 'temp_c': tempC.toStringAsFixed(1),
+      if (rhPct != null) 'rh_pct': rhPct.toStringAsFixed(0),
+    };
+    final m = await _request('GET', _uri('/api/analytics/paces', q));
+    if (m == null) return null;
+    return HeatPacesSnapshot.fromJson(m);
+  }
+
+  Future<RunDeepDive?> runAnalytics(String id, {String device = 'default'}) async {
+    final clean = id.replaceFirst('strava:', '');
+    final m = await _request(
+      'GET',
+      _uri('/api/analytics/run/${Uri.encodeComponent(clean)}', {'device': device}),
+    );
+    if (m == null) return null;
+    return RunDeepDive.fromJson(m);
+  }
+
+  Future<bool> annotateWorkout(Map<String, dynamic> payload) async {
+    final m = await _request('POST', _uri('/api/workouts/annotate'), body: payload);
+    return m?['ok'] == true;
+  }
+
+  Future<List<ShoeItem>> shoes(String device) async {
+    final m = await _request('GET', _uri('/api/shoes', {'device': device}));
+    final list = (m?['shoes'] as List?) ?? const [];
+    return [
+      for (final raw in list)
+        if (raw is Map) ShoeItem.fromJson(raw.cast<String, dynamic>()),
+    ];
+  }
+
   static int _sleepTs(SleepFrame f) {
     final b = f.timestampBytes;
     if (b.length >= 4) {
@@ -820,4 +866,246 @@ class StravaStatsSnapshot {
       totalActivities: (counts['activities'] as num?)?.toInt() ?? 0,
     );
   }
+}
+
+class PmcSnapshot {
+  final double runCtl;
+  final double runAtl;
+  final double runTsb;
+  final double monotony7d;
+  final bool monotonyFlag;
+  final double? vdotCurrent;
+  final double? effectiveVo2max30d;
+  final double? hmShapePct;
+  final double? marathonShapePct;
+  final Map<String, int> predictionsSec;
+  final ({double? z1, double? z2, double? z3}) tid30dPct;
+  final List<String> multiSignalFlags;
+  final List<Map<String, dynamic>> series;
+
+  const PmcSnapshot({
+    this.runCtl = 0,
+    this.runAtl = 0,
+    this.runTsb = 0,
+    this.monotony7d = 0,
+    this.monotonyFlag = false,
+    this.vdotCurrent,
+    this.effectiveVo2max30d,
+    this.hmShapePct,
+    this.marathonShapePct,
+    this.predictionsSec = const {},
+    this.tid30dPct = (z1: null, z2: null, z3: null),
+    this.multiSignalFlags = const [],
+    this.series = const [],
+  });
+
+  factory PmcSnapshot.fromJson(Map<String, dynamic> m) {
+    final latest = (m['latest_day'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final pmc = (latest['pmc'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final fit = (latest['fitness'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final rdy = (latest['readiness'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final predsRaw = (fit['predictions_s'] as Map?) ?? const {};
+    final tidWin = (m['tid_windows'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final t30 = ((tidWin['30d'] as Map?)?['pct'] as Map?) ?? const {};
+    return PmcSnapshot(
+      runCtl: (pmc['run_ctl'] as num?)?.toDouble() ?? 0,
+      runAtl: (pmc['run_atl'] as num?)?.toDouble() ?? 0,
+      runTsb: (pmc['run_tsb'] as num?)?.toDouble() ?? 0,
+      monotony7d: (pmc['monotony_7d'] as num?)?.toDouble() ?? 0,
+      monotonyFlag: pmc['monotony_flag'] == true,
+      vdotCurrent: (fit['vdot_current'] as num?)?.toDouble(),
+      effectiveVo2max30d: (fit['effective_vo2max_30d'] as num?)?.toDouble(),
+      hmShapePct: (fit['hm_shape_pct'] as num?)?.toDouble(),
+      marathonShapePct: (fit['marathon_shape_pct'] as num?)?.toDouble(),
+      predictionsSec: {
+        for (final e in predsRaw.entries)
+          if (e.value is num) e.key.toString(): (e.value as num).toInt(),
+      },
+      tid30dPct: (
+        z1: (t30['z1_easy'] as num?)?.toDouble(),
+        z2: (t30['z2_moderate'] as num?)?.toDouble(),
+        z3: (t30['z3_hard'] as num?)?.toDouble(),
+      ),
+      multiSignalFlags: ((rdy['multi_signal_flags'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      series: ((m['series'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList(),
+    );
+  }
+}
+
+class PaceZoneBand {
+  final List<int> baseSecPerKm;
+  final List<int> adjustedSecPerKm;
+
+  const PaceZoneBand({
+    required this.baseSecPerKm,
+    required this.adjustedSecPerKm,
+  });
+
+  factory PaceZoneBand.fromJson(Map<String, dynamic> m) => PaceZoneBand(
+        baseSecPerKm: ((m['base_sec_per_km'] as List?) ?? const [0, 0])
+            .map((e) => (e as num).toInt())
+            .toList(),
+        adjustedSecPerKm: ((m['adjusted_sec_per_km'] as List?) ?? const [0, 0])
+            .map((e) => (e as num).toInt())
+            .toList(),
+      );
+}
+
+class HeatPacesSnapshot {
+  final double baseVdot;
+  final double? tempC;
+  final double? rhPct;
+  final double? dewPointC;
+  final double heatPenaltyPct;
+  final Map<String, PaceZoneBand> zones;
+
+  const HeatPacesSnapshot({
+    required this.baseVdot,
+    this.tempC,
+    this.rhPct,
+    this.dewPointC,
+    this.heatPenaltyPct = 0,
+    this.zones = const {},
+  });
+
+  factory HeatPacesSnapshot.fromJson(Map<String, dynamic> m) {
+    final wx = (m['weather_applied'] as Map?)?.cast<String, dynamic>();
+    final zRaw = (m['zones'] as Map?) ?? const {};
+    return HeatPacesSnapshot(
+      baseVdot: (m['base_vdot'] as num?)?.toDouble() ?? 30,
+      tempC: (wx?['temp_c'] as num?)?.toDouble(),
+      rhPct: (wx?['rh_pct'] as num?)?.toDouble(),
+      dewPointC: (wx?['dew_point_c'] as num?)?.toDouble(),
+      heatPenaltyPct: (wx?['heat_penalty_pct'] as num?)?.toDouble() ?? 0,
+      zones: {
+        for (final e in zRaw.entries)
+          if (e.value is Map)
+            e.key.toString():
+                PaceZoneBand.fromJson((e.value as Map).cast<String, dynamic>()),
+      },
+    );
+  }
+}
+
+class RunScrubPoint {
+  final int tSec;
+  final int distM;
+  final double? paceSecPerKm;
+  final double? gapSecPerKm;
+  final double? hrBpm;
+  final double? altM;
+  final int? cadenceSpm;
+  final bool hrSuspect;
+
+  const RunScrubPoint({
+    required this.tSec,
+    required this.distM,
+    this.paceSecPerKm,
+    this.gapSecPerKm,
+    this.hrBpm,
+    this.altM,
+    this.cadenceSpm,
+    this.hrSuspect = false,
+  });
+
+  factory RunScrubPoint.fromJson(Map<String, dynamic> m) => RunScrubPoint(
+        tSec: (m['t_s'] as num?)?.toInt() ?? 0,
+        distM: (m['dist_m'] as num?)?.toInt() ?? 0,
+        paceSecPerKm: (m['pace_sec_per_km'] as num?)?.toDouble(),
+        gapSecPerKm: (m['gap_sec_per_km'] as num?)?.toDouble(),
+        hrBpm: (m['hr_bpm'] as num?)?.toDouble(),
+        altM: (m['alt_m'] as num?)?.toDouble(),
+        cadenceSpm: (m['cadence_spm'] as num?)?.toInt(),
+        hrSuspect: m['hr_suspect'] == true,
+      );
+}
+
+class RunDeepDive {
+  final String canonicalId;
+  final double? avgGapSecPerKm;
+  final double? avgGhapSecPerKm;
+  final double? elevGainM;
+  final double? trimp;
+  final double? efGap;
+  final double? decouplingPct;
+  final String? decouplingRating;
+  final double cadenceLockPct;
+  final double? dewPointC;
+  final double? heatPenaltyPct;
+  final List<RunScrubPoint> scrubPoints;
+  final Map<String, dynamic>? annotation;
+
+  const RunDeepDive({
+    required this.canonicalId,
+    this.avgGapSecPerKm,
+    this.avgGhapSecPerKm,
+    this.elevGainM,
+    this.trimp,
+    this.efGap,
+    this.decouplingPct,
+    this.decouplingRating,
+    this.cadenceLockPct = 0,
+    this.dewPointC,
+    this.heatPenaltyPct,
+    this.scrubPoints = const [],
+    this.annotation,
+  });
+
+  factory RunDeepDive.fromJson(Map<String, dynamic> m) {
+    final a = (m['analytics'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final sum = (a['summary'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final q = (a['quality'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final ld = (a['load'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final phy = (a['physiology'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final dec = (phy['decoupling'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final sc = (a['scrub_series'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final wx = (m['weather'] as Map?)?.cast<String, dynamic>();
+    return RunDeepDive(
+      canonicalId: a['canonical_id']?.toString() ?? '',
+      avgGapSecPerKm: (sum['avg_gap_sec_per_km'] as num?)?.toDouble(),
+      avgGhapSecPerKm: (sum['avg_ghap_sec_per_km'] as num?)?.toDouble(),
+      elevGainM: (sum['elev_gain_m'] as num?)?.toDouble(),
+      trimp: (ld['trimp'] as num?)?.toDouble(),
+      efGap: (phy['efficiency_factor_gap'] as num?)?.toDouble(),
+      decouplingPct: (dec['pa_hr_pct'] as num?)?.toDouble(),
+      decouplingRating: dec['rating']?.toString(),
+      cadenceLockPct: (q['cadence_lock_pct'] as num?)?.toDouble() ?? 0,
+      dewPointC: (wx?['dew_point_c'] as num?)?.toDouble(),
+      heatPenaltyPct: (wx?['heat_penalty_pct'] as num?)?.toDouble(),
+      scrubPoints: ((sc['points'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => RunScrubPoint.fromJson(e.cast<String, dynamic>()))
+          .toList(),
+      annotation: (m['annotation'] as Map?)?.cast<String, dynamic>(),
+    );
+  }
+}
+
+class ShoeItem {
+  final String shoeId;
+  final String name;
+  final int loggedDistanceM;
+  final int maxDistanceM;
+  final bool active;
+
+  const ShoeItem({
+    required this.shoeId,
+    required this.name,
+    this.loggedDistanceM = 0,
+    this.maxDistanceM = 700000,
+    this.active = true,
+  });
+
+  factory ShoeItem.fromJson(Map<String, dynamic> m) => ShoeItem(
+        shoeId: m['shoe_id']?.toString() ?? '',
+        name: m['name']?.toString() ?? '',
+        loggedDistanceM: (m['logged_distance_m'] as num?)?.toInt() ?? 0,
+        maxDistanceM: (m['max_distance_m'] as num?)?.toInt() ?? 700000,
+        active: m['active'] != false,
+      );
 }
