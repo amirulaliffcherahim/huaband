@@ -1081,7 +1081,8 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '${a.sportType} · Strava #${a.id}',
+                '${a.sportType} · Strava #${a.id}'
+                '${a.calories != null && a.calories! > 0 ? ' · ${a.calories!.round()} kcal' : ''}',
                 style: AppType.caption(p.textMuted, size: 12),
               ),
               const SizedBox(height: 12),
@@ -1204,21 +1205,19 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   ],
                 ),
               ],
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 16,
-                runSpacing: 8,
-                children: [
-                  if (a.elevationGainM > 0)
-                    ZenStat('${a.elevationGainM.round()} m', 'elev gain'),
-                  if (a.avgHr != null)
-                    ZenStat('${a.avgHr!.round()} bpm', 'avg HR'),
-                  if (a.maxHr != null)
-                    ZenStat('${a.maxHr!.round()} bpm', 'max HR'),
-                  if (a.calories != null && a.calories! > 0)
-                    ZenStat('${a.calories!.round()} kcal', 'calories'),
-                ],
-              ),
+              if (a.avgHr != null || a.maxHr != null) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 8,
+                  children: [
+                    if (a.avgHr != null)
+                      ZenStat('${a.avgHr!.round()} bpm', 'avg HR'),
+                    if (a.maxHr != null)
+                      ZenStat('${a.maxHr!.round()} bpm', 'max HR'),
+                  ],
+                ),
+              ],
               if (gear != null) ...[
                 const SizedBox(height: 12),
                 Text(

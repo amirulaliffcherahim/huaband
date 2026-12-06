@@ -222,10 +222,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ZenSectionHeader(
           'Alarms',
           subtitle: 'Band vibration alerts · max 5',
-          trailing: ZenActionPill(
-            icon: Icons.add_rounded,
-            label: 'Add alarm',
-            onPressed: c.alarms.length >= 5 ? null : _addAlarm,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ZenActionPill(
+                icon: Icons.download_rounded,
+                label: 'Sync',
+                onPressed: () => _run(c.requestAlarms, 'Alarms refreshed'),
+              ),
+              const SizedBox(width: 8),
+              ZenActionPill(
+                icon: Icons.add_rounded,
+                label: 'Add',
+                onPressed: c.alarms.length >= 5 ? null : _addAlarm,
+              ),
+            ],
           ),
         ),
         if (c.alarms.isEmpty)
@@ -278,15 +289,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
             ],
           ),
-        const SizedBox(height: 6),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: () => _run(c.requestAlarms, 'Alarms refreshed'),
-            icon: const Icon(Icons.download_rounded, size: 16),
-            label: const Text('Read from band'),
-          ),
-        ),
 
         // ── Health monitoring ──────────────────────────────────────────
         ZenSectionHeader('Health monitoring'),

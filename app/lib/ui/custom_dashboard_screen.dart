@@ -101,7 +101,7 @@ class CustomDashboardScreen extends StatelessWidget {
                 const SizedBox(height: 4),
                 Center(
                   child: Text(
-                    '${cards.length} of ${dashboardCards.length} cards · edit with Customize',
+                    '${cards.length} of ${dashboardCards.length} cards · tap Edit to customize',
                     style: AppType.caption(p.textMuted, size: 11),
                   ),
                 ),
@@ -451,8 +451,26 @@ class _Card extends StatelessWidget {
 
       case 'workout':
         if (controller.workoutSummaries.isEmpty) {
-          return Text('No workouts yet',
-              style: AppType.body(p.textMuted, size: 13));
+          if (controller.stravaActivities.isEmpty) {
+            return Text('No workouts yet',
+                style: AppType.body(p.textMuted, size: 13));
+          }
+          final a = controller.stravaActivities.first;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(a.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.rowTitle(p.textPrimary)),
+              const SizedBox(height: 3),
+              Text(
+                '${a.distanceM > 0 ? '${(a.distanceM / 1000).toStringAsFixed(2)} km · ' : ''}'
+                '${(a.movingSec / 60).round()} min',
+                style: AppType.caption(p.textMuted, size: 11.5),
+              ),
+            ],
+          );
         }
         final w = controller.workoutSummaries.first;
         return Column(

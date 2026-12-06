@@ -1159,11 +1159,19 @@ class ZenScrollableBarChart extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              reverse: true, // opens at the newest bar, scrolls smoothly left
-              padding: const EdgeInsets.only(left: 12),
-              child: Row(
+            child: ShaderMask(
+              shaderCallback: (bounds) => const LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [Colors.transparent, Colors.white, Colors.white],
+                stops: [0.0, 0.04, 1.0],
+              ).createShader(bounds),
+              blendMode: BlendMode.dstIn,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                reverse: true, // opens at the newest bar, scrolls smoothly left
+                padding: const EdgeInsets.only(left: 12),
+                child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   for (var i = 0; i < bars.length; i++)
@@ -1214,6 +1222,7 @@ class ZenScrollableBarChart extends StatelessWidget {
                     ),
                 ],
               ),
+            ),
             ),
           ),
         ],

@@ -37,7 +37,7 @@ class DashboardPrefs extends ChangeNotifier {
 
   static const _kOrder = 'dashboard_card_order';
   static const _kHidden = 'dashboard_cards_hidden';
-  static const _kBento = 'dashboard_bento';
+  static const _kBento = 'dashboard_bento_v2';
 
   List<String> _order = [for (final c in dashboardCards) c.id];
   Set<String> _hidden = <String>{};

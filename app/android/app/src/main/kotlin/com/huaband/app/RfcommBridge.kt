@@ -448,7 +448,14 @@ object RfcommBridge {
                 val input = inStream!!
                 while (socket === sock) {
                     val read = input.read(buf)
-                    if (read <= 0) break
+                    if (read <= 0) {
+                        if (socket === sock) {
+                            mainHandler.post {
+                                eventSink?.error("RFCOMM_EOF", "RFCOMM stream closed", null)
+                            }
+                        }
+                        break
+                    }
                     val chunk = buf.copyOf(read)
                     mainHandler.post { eventSink?.success(chunk) }
                 }

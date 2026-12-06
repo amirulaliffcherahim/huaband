@@ -128,6 +128,10 @@ class BandController extends ChangeNotifier {
   List<SleepFrame> sleepFrames = [];
   bool isSyncing = false;
   DateTime? _lastSyncAt;
+  Timer? _keepaliveTimer;
+  Timer? _reconnectTimer;
+  int _reconnectAttempts = 0;
+  bool _manualDisconnect = false;
   String themeMode = 'system';
 
   Future<void> setThemeMode(String mode) async {
@@ -383,7 +387,8 @@ class BandController extends ChangeNotifier {
   Future<void> _autoConnectAndSync() async {
     if (_autoConnecting ||
         pairedMac == null ||
-        stage != HandshakeStage.disconnected) {
+        (stage != HandshakeStage.disconnected &&
+            stage != HandshakeStage.failed)) {
       return;
     }
     // Skip when the OS has no bond for this MAC (e.g. no band nearby). Otherwise
@@ -771,12 +776,15 @@ class BandController extends ChangeNotifier {
       return;
     }
     _connecting = true;
+    _manualDisconnect = false;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     try {
     if (isScanning) {
       await scanner.stopScan();
       isScanning = false;
     }
-    await disconnect();
+    await disconnect(manual: false);
 
     errorMessage = null;
     stage = HandshakeStage.connecting;
@@ -792,9 +800,12 @@ class BandController extends ChangeNotifier {
       _connSub = rfcomm.connectionState.listen((ok) {
         if (!ok && stage == HandshakeStage.connected) {
           logger.logInfo('Band RFCOMM link closed — marking disconnected');
+          _keepaliveTimer?.cancel();
+          _keepaliveTimer = null;
           stage = HandshakeStage.disconnected;
           _syncClient = null;
           notifyListeners();
+          _scheduleReconnect();
         }
       });
 
@@ -1002,8 +1013,10 @@ class BandController extends ChangeNotifier {
       // while the UI keeps showing the saved values.
       await _reapplyBandSettings();
 
+      _reconnectAttempts = 0;
       await _linkService(start: true, text: 'Connected to ${band.name}');
       _startAutoSync();
+      _startKeepalive();
       notifyListeners();
 
       await syncNow();
@@ -1017,7 +1030,7 @@ class BandController extends ChangeNotifier {
       }
       // Start a brand-new session so the fresh-bind PIN request is the first
       // HiChain step. The band stays silent if resume auth failed first.
-      await disconnect();
+      await disconnect(manual: false);
       await Future<void>.delayed(const Duration(milliseconds: 600));
       _connecting = false;
       await connectToBand(band, allowFreshRetry: false);
@@ -1026,10 +1039,54 @@ class BandController extends ChangeNotifier {
       errorMessage = 'Connection/handshake failed: $e';
       logger.logInfo(errorMessage!);
       notifyListeners();
+      _startAutoSync();
+      _scheduleReconnect();
     }
     } finally {
       _connecting = false;
     }
+  }
+
+  void _startKeepalive() {
+    _keepaliveTimer?.cancel();
+    _keepaliveTimer = Timer.periodic(const Duration(seconds: 45), (_) async {
+      if (stage != HandshakeStage.connected || isSyncing || _connecting) return;
+      final client = _syncClient;
+      if (client == null) return;
+      try {
+        final lvl = await client.fetchBattery();
+        if (lvl != batteryLevel) {
+          batteryLevel = lvl;
+          notifyListeners();
+        }
+      } catch (e) {
+        logger.logInfo('RFCOMM keepalive failed ($e) — reconnecting');
+        _keepaliveTimer?.cancel();
+        _keepaliveTimer = null;
+        stage = HandshakeStage.disconnected;
+        _syncClient = null;
+        notifyListeners();
+        _scheduleReconnect();
+      }
+    });
+  }
+
+  void _scheduleReconnect() {
+    if (headless || _manualDisconnect || pairedMac == null) return;
+    if (_reconnectTimer?.isActive ?? false) return;
+    const delays = [1, 3, 6, 15, 30];
+    final sec = delays[_reconnectAttempts.clamp(0, delays.length - 1)];
+    _reconnectAttempts++;
+    logger.logInfo('Scheduling RFCOMM reconnect in ${sec}s (attempt $_reconnectAttempts)');
+    _reconnectTimer = Timer(Duration(seconds: sec), () async {
+      if (_manualDisconnect ||
+          stage == HandshakeStage.connected ||
+          _connecting ||
+          pairedMac == null) {
+        return;
+      }
+      await _autoConnectAndSync();
+    });
   }
 
   /// Push every persisted device setting to the band after a (re)connect.
@@ -2305,7 +2362,9 @@ class BandController extends ChangeNotifier {
       Duration(minutes: autoSyncMinutes),
       (_) async {
         if (isSyncing) return;
-        if (stage == HandshakeStage.disconnected && pairedMac != null) {
+        if ((stage == HandshakeStage.disconnected ||
+                stage == HandshakeStage.failed) &&
+            pairedMac != null) {
           logger.logInfo('Auto-sync: reconnecting...');
           await reconnectSaved();
           return;
@@ -2335,7 +2394,14 @@ class BandController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> disconnect() async {
+  Future<void> disconnect({bool manual = true}) async {
+    if (manual) {
+      _manualDisconnect = true;
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
+    }
+    _keepaliveTimer?.cancel();
+    _keepaliveTimer = null;
     _gpsTimer?.cancel();
     _gpsTimer = null;
     gpsAssistActive = false;
