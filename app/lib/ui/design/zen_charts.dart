@@ -604,3 +604,416 @@ class _RunScrubPainter extends CustomPainter {
   bool shouldRepaint(covariant _RunScrubPainter old) =>
       old.points != points || old.activeIdx != activeIdx;
 }
+
+/// Performance Management Chart (CTL Fitness, ATL Fatigue, TSB shaded Form).
+class ZenPmcChart extends StatefulWidget {
+  final List<Map<String, dynamic>> series;
+  final double height;
+
+  const ZenPmcChart({
+    super.key,
+    required this.series,
+    this.height = 165,
+  });
+
+  @override
+  State<ZenPmcChart> createState() => _ZenPmcChartState();
+}
+
+class _ZenPmcChartState extends State<ZenPmcChart> {
+  int? _activeIdx;
+
+  void _scrub(Offset pos, double w) {
+    if (widget.series.isEmpty || w <= 0) return;
+    final i = ((pos.dx / w).clamp(0.0, 1.0) * (widget.series.length - 1)).round();
+    if (i != _activeIdx) setState(() => _activeIdx = i);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    if (widget.series.length < 2) {
+      return SizedBox(
+        height: 60,
+        child: Center(
+          child: Text('Not enough training days for PMC yet',
+              style: AppType.caption(p.textMuted, size: 12)),
+        ),
+      );
+    }
+    final sel = _activeIdx != null ? widget.series[_activeIdx!] : null;
+    final selPmc = (sel?['pmc'] as Map?)?.cast<String, dynamic>();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            _dot(p.accent, 'CTL'),
+            const SizedBox(width: 10),
+            _dot(Brand.zoneTones[4], 'ATL'),
+            const SizedBox(width: 10),
+            _dot(p.good, 'TSB'),
+            const Spacer(),
+            if (sel != null && selPmc != null)
+              Text(
+                '${sel['date']} · CTL ${(selPmc['run_ctl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
+                'ATL ${(selPmc['run_atl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
+                'TSB ${(selPmc['run_tsb'] as num?)?.toStringAsFixed(1) ?? '—'}',
+                style: AppType.numeric(p.textPrimary, size: 10.5, weight: 640),
+              )
+            else
+              Text('Drag to inspect',
+                  style: AppType.caption(p.textMuted, size: 10.5)),
+          ],
+        ),
+        const SizedBox(height: 8),
+        LayoutBuilder(
+          builder: (_, box) => GestureDetector(
+            onHorizontalDragStart: (d) => _scrub(d.localPosition, box.maxWidth),
+            onHorizontalDragUpdate: (d) => _scrub(d.localPosition, box.maxWidth),
+            onHorizontalDragEnd: (_) => setState(() => _activeIdx = null),
+            onTapDown: (d) => _scrub(d.localPosition, box.maxWidth),
+            child: SizedBox(
+              height: widget.height,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _PmcPainter(
+                  series: widget.series,
+                  activeIdx: _activeIdx,
+                  ctlColor: p.accent,
+                  atlColor: Brand.zoneTones[4],
+                  freshColor: p.good.withValues(alpha: 0.22),
+                  fatigueColor: p.highlight.withValues(alpha: 0.22),
+                  gridColor: p.textMuted.withValues(alpha: 0.14),
+                  cursorColor: p.textPrimary.withValues(alpha: 0.5),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _dot(Color c, String label) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+          const SizedBox(width: 4),
+          Text(label,
+              style: AppType.caption(context.palette.textMuted, size: 10.5)),
+        ],
+      );
+}
+
+class _PmcPainter extends CustomPainter {
+  final List<Map<String, dynamic>> series;
+  final int? activeIdx;
+  final Color ctlColor;
+  final Color atlColor;
+  final Color freshColor;
+  final Color fatigueColor;
+  final Color gridColor;
+  final Color cursorColor;
+
+  _PmcPainter({
+    required this.series,
+    required this.activeIdx,
+    required this.ctlColor,
+    required this.atlColor,
+    required this.freshColor,
+    required this.fatigueColor,
+    required this.gridColor,
+    required this.cursorColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = series.length;
+    if (n < 2) return;
+    final w = size.width;
+    final h = size.height;
+
+    final ctls = <double>[];
+    final atls = <double>[];
+    final tsbs = <double>[];
+    for (final d in series) {
+      final p = (d['pmc'] as Map?) ?? const {};
+      ctls.add((p['run_ctl'] as num?)?.toDouble() ?? 0);
+      atls.add((p['run_atl'] as num?)?.toDouble() ?? 0);
+      tsbs.add((p['run_tsb'] as num?)?.toDouble() ?? 0);
+    }
+
+    final allVals = [...ctls, ...atls, ...tsbs, 0.0];
+    final minV = allVals.reduce(math.min) - 3;
+    final maxV = allVals.reduce(math.max) + 3;
+    final span = math.max(10.0, maxV - minV);
+    double xOf(int i) => (i / (n - 1)) * w;
+    double yOf(double v) => h - 8 - ((v - minV) / span) * (h - 16);
+
+    // Zero baseline
+    final y0 = yOf(0);
+    canvas.drawLine(
+      Offset(0, y0),
+      Offset(w, y0),
+      Paint()
+        ..color = gridColor
+        ..strokeWidth = 1.2,
+    );
+
+    // TSB shaded area around zero
+    for (var i = 0; i < n - 1; i++) {
+      final t = tsbs[i];
+      final t2 = tsbs[i + 1];
+      final poly = Path()
+        ..moveTo(xOf(i), y0)
+        ..lineTo(xOf(i), yOf(t))
+        ..lineTo(xOf(i + 1), yOf(t2))
+        ..lineTo(xOf(i + 1), y0)
+        ..close();
+      canvas.drawPath(poly, Paint()..color = (t + t2) >= 0 ? freshColor : fatigueColor);
+    }
+
+    void drawLine(List<double> vals, Color color, double stroke) {
+      final path = Path();
+      for (var i = 0; i < n; i++) {
+        final pt = Offset(xOf(i), yOf(vals[i]));
+        if (i == 0) path.moveTo(pt.dx, pt.dy);
+        else path.lineTo(pt.dx, pt.dy);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..strokeWidth = stroke
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    drawLine(atls, atlColor, 1.8);
+    drawLine(ctls, ctlColor, 2.2);
+
+    if (activeIdx != null && activeIdx! >= 0 && activeIdx! < n) {
+      final x = xOf(activeIdx!);
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, h),
+        Paint()
+          ..color = cursorColor
+          ..strokeWidth = 1.2,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PmcPainter old) =>
+      old.series != series || old.activeIdx != activeIdx;
+}
+
+/// 60-day Nocturnal RHR dots inside a translucent ±0.5 SD SWC corridor.
+class ZenCorridorChart extends StatelessWidget {
+  final List<Map<String, dynamic>> series;
+  final double height;
+
+  const ZenCorridorChart({
+    super.key,
+    required this.series,
+    this.height = 110,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final slice = series.length > 60 ? series.sublist(series.length - 60) : series;
+    final pts = <({int idx, double rhr, double? mean, double? sd})>[];
+    for (var i = 0; i < slice.length; i++) {
+      final rec = (slice[i]['recovery'] as Map?) ?? const {};
+      final r = (rec['nocturnal_rhr_bpm'] as num?)?.toDouble();
+      if (r != null) {
+        pts.add((
+          idx: i,
+          rhr: r,
+          mean: (rec['rhr_60d_mean'] as num?)?.toDouble(),
+          sd: (rec['rhr_60d_sd'] as num?)?.toDouble(),
+        ));
+      }
+    }
+    if (pts.length < 3) {
+      return SizedBox(
+        height: 46,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Building 60-day nocturnal RHR SWC baseline (${pts.length}/3 nights worn).',
+            style: AppType.caption(p.textMuted, size: 12),
+          ),
+        ),
+      );
+    }
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: CustomPaint(
+        painter: _CorridorPainter(
+          totalDays: slice.length,
+          points: pts,
+          corridorColor: p.good.withValues(alpha: 0.16),
+          dotColor: p.accent,
+          meanColor: p.good,
+        ),
+      ),
+    );
+  }
+}
+
+class _CorridorPainter extends CustomPainter {
+  final int totalDays;
+  final List<({int idx, double rhr, double? mean, double? sd})> points;
+  final Color corridorColor;
+  final Color dotColor;
+  final Color meanColor;
+
+  _CorridorPainter({
+    required this.totalDays,
+    required this.points,
+    required this.corridorColor,
+    required this.dotColor,
+    required this.meanColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.isEmpty) return;
+    final w = size.width;
+    final h = size.height;
+    final hrs = points.map((p) => p.rhr).toList();
+    final minV = hrs.reduce(math.min) - 3;
+    final maxV = hrs.reduce(math.max) + 3;
+    final span = math.max(8.0, maxV - minV);
+    double xOf(int idx) => totalDays <= 1 ? w / 2 : (idx / (totalDays - 1)) * w;
+    double yOf(double v) => h - 8 - ((v - minV) / span) * (h - 16);
+
+    final last = points.last;
+    if (last.mean != null) {
+      final sd = math.max(1.0, last.sd ?? 1.5);
+      final top = yOf(last.mean! + 0.5 * sd);
+      final bot = yOf(last.mean! - 0.5 * sd);
+      canvas.drawRect(Rect.fromLTRB(0, top, w, bot), Paint()..color = corridorColor);
+      final ym = yOf(last.mean!);
+      canvas.drawLine(
+        Offset(0, ym),
+        Offset(w, ym),
+        Paint()
+          ..color = meanColor.withValues(alpha: 0.6)
+          ..strokeWidth = 1.2,
+      );
+    }
+
+    final line = Path();
+    for (var i = 0; i < points.length; i++) {
+      final pt = Offset(xOf(points[i].idx), yOf(points[i].rhr));
+      if (i == 0) line.moveTo(pt.dx, pt.dy);
+      else line.lineTo(pt.dx, pt.dy);
+      canvas.drawCircle(pt, 3.2, Paint()..color = dotColor);
+    }
+    canvas.drawPath(
+      line,
+      Paint()
+        ..color = dotColor.withValues(alpha: 0.65)
+        ..strokeWidth = 1.4
+        ..style = PaintingStyle.stroke,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _CorridorPainter old) => old.points != points;
+}
+
+/// Sleep hypnogram with overnight HR curve overlaid across the same timeline.
+class ZenSleepHrChart extends StatelessWidget {
+  final List<({int timestampSec, String stage})> sleepSamples;
+  final List<({int timestampSec, int hr})> hrSamples;
+
+  const ZenSleepHrChart({
+    super.key,
+    required this.sleepSamples,
+    required this.hrSamples,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (sleepSamples.isEmpty) return const SizedBox.shrink();
+    final start = sleepSamples.first.timestampSec;
+    final end = sleepSamples.last.timestampSec;
+    final span = math.max(1, end - start);
+    final overnightHr = hrSamples
+        .where((s) => s.timestampSec >= start && s.timestampSec <= end && s.hr > 35)
+        .toList();
+
+    return Stack(
+      children: [
+        ZenStageChart(samples: sleepSamples),
+        if (overnightHr.length >= 3)
+          Positioned.fill(
+            left: 42,
+            bottom: 18,
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _OvernightHrPainter(
+                  samples: overnightHr,
+                  start: start,
+                  span: span,
+                  color: Brand.zoneTones[4].withValues(alpha: 0.85),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _OvernightHrPainter extends CustomPainter {
+  final List<({int timestampSec, int hr})> samples;
+  final int start;
+  final int span;
+  final Color color;
+
+  _OvernightHrPainter({
+    required this.samples,
+    required this.start,
+    required this.span,
+    required this.color,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final hrs = samples.map((s) => s.hr.toDouble()).toList();
+    final minH = hrs.reduce(math.min) - 3;
+    final maxH = hrs.reduce(math.max) + 3;
+    final hSpan = math.max(10.0, maxH - minH);
+    final path = Path();
+    for (var i = 0; i < samples.length; i++) {
+      final x = ((samples[i].timestampSec - start) / span).clamp(0.0, 1.0) * size.width;
+      final y = size.height - 6 - ((samples[i].hr - minH) / hSpan) * (size.height - 12);
+      if (i == 0) path.moveTo(x, y);
+      else path.lineTo(x, y);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..strokeWidth = 1.6
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _OvernightHrPainter old) => old.samples != samples;
+}

@@ -297,7 +297,14 @@ class MetricDetailScreen extends StatelessWidget {
           style: AppType.caption(p.textMuted, size: 11.5),
         ),
         const SizedBox(height: 14),
-        ZenStageChart(samples: records),
+        ZenSleepHrChart(
+          sleepSamples: records,
+          hrSamples: [
+            for (final s in controller.stepSamples)
+              if (s.heartRate > 35)
+                (timestampSec: s.timestampSec, hr: s.heartRate),
+          ],
+        ),
       ],
     );
   }

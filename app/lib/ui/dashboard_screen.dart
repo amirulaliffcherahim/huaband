@@ -283,6 +283,36 @@ class DashboardScreen extends StatelessWidget {
                   'Sync your band to compute readiness, load and race predictions.',
             )
           else ...[
+            if (controller.pmcSnapshot != null) ...[
+              ZenCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text('Fitness & form (PMC)',
+                            style: AppType.cardTitle(p.textPrimary)),
+                        const Spacer(),
+                        ZenBadge(
+                          'TSB ${controller.pmcSnapshot!.runTsb.toStringAsFixed(1)}',
+                          color: controller.pmcSnapshot!.runTsb >= 0
+                              ? p.good
+                              : p.highlight,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    ZenPmcChart(series: controller.pmcSnapshot!.series),
+                    const SizedBox(height: 16),
+                    Text('Nocturnal RHR corridor (60d SWC)',
+                        style: AppType.label(p.textMuted, size: 11.5)),
+                    const SizedBox(height: 8),
+                    ZenCorridorChart(series: controller.pmcSnapshot!.series),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
             _PhysiologyCard(analytics: analytics, controller: controller),
             const SizedBox(height: 14),
             _PredictionsCard(analytics: analytics),
