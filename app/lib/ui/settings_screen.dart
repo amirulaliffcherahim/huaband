@@ -131,6 +131,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               Divider(height: 1, color: p.cardBorder),
               ZenRow(
+                title: 'Simple language',
+                subtitle: c.simpleMode
+                    ? 'Plain words: Form, Fitness, Freshness'
+                    : 'Technical terms: TSB, CTL, VDOT',
+                icon: Icons.translate_rounded,
+                iconColor: p.textSecondary,
+                trailing: Switch(
+                  value: c.simpleMode,
+                  onChanged: (v) => c.setSimpleMode(v),
+                ),
+              ),
+              Divider(height: 1, color: p.cardBorder),
+              ZenRow(
                 title: 'Body & BMI',
                 subtitle: c.pmcSnapshot?.bmiValue != null
                     ? 'BMI ${c.pmcSnapshot!.bmiValue!.toStringAsFixed(1)} · ${c.pmcSnapshot!.bmiCategory}'

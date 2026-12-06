@@ -1,47 +1,58 @@
 import 'package:flutter/material.dart';
 
-/// Brand tokens. One cobalt, one periwinkle, one warm amber. Nothing else is
-/// allowed to carry meaning, except the biometric tones below, which are
-/// derived from the same three hues so charts stay in family.
+/// Brand tokens. A strict four-colour system: sage prime, slate second,
+/// amber third, and pure white highlight. Everything else (neutrals, zone
+/// tones, sleep stages) is derived from those four, so no fifth hue can appear.
 class Brand {
-  static const primary = Color(0xFF4464AD);
-  static const secondary = Color(0xFFA4B0F5);
-  static const highlight = Color(0xFFF58F29);
+  /// #BDD9BF — sage. Fills, zones, marks on dark.
+  static const prime = Color(0xFFBDD9BF);
 
-  /// Slightly lifted cobalt for interactive marks on dark surfaces.
-  static const lifted = Color(0xFF6282E3);
+  /// #2E4052 — slate. Ink, canvas, CTA.
+  static const second = Color(0xFF2E4052);
 
-  static const canvasLight = Color(0xFFF6F7FB);
-  static const cardLight = Color(0xFFFFFFFF);
-  static const fillLight = Color(0xFFEEF1FA);
+  /// #FFC857 — amber. Warnings, attention, race emphasis.
+  static const third = Color(0xFFFFC857);
 
-  static const canvasDark = Color(0xFF0D1017);
-  static const cardDark = Color(0xFF151A25);
-  static const fillDark = Color(0xFF1D2434);
+  /// #FFFFFF — highlight. Text/marks on dark, cards on light.
+  static const white = Color(0xFFFFFFFF);
 
-  static const inkLight = Color(0xFF141824);
-  static const ink2Light = Color(0xFF5B6478);
-  static const ink3Light = Color(0xFF8C95A8);
+  // Legacy aliases so existing widgets keep compiling against the 4-colour set.
+  static const primary = second;
+  static const secondary = prime;
+  static const highlight = third;
+  static const lifted = prime;
 
-  static const inkDark = Color(0xFFF2F4FA);
-  static const ink2Dark = Color(0xFFA1AAC0);
-  static const ink3Dark = Color(0xFF69738A);
+  static const canvasLight = Color(0xFFF5F8F5);
+  static const cardLight = white;
+  static const fillLight = Color(0xFFE8F0E9);
 
-  // Biometric + zone tones.
-  static const sleepDeep = Color(0xFF4464AD);
-  static const sleepLight = Color(0xFFA4B0F5);
-  static const sleepRem = Color(0xFF7E6BC4);
-  static const awake = highlight;
+  static const canvasDark = second;
+  static const cardDark = Color(0xFF384C60);
+  static const fillDark = Color(0xFF42586D);
 
-  static const z1 = Color(0xFF9BA9E8);
-  static const z2 = Color(0xFF6B85D6);
-  static const z3 = Color(0xFF4464AD);
-  static const z4 = Color(0xFFE89B48);
-  static const z5 = Color(0xFFF58F29);
+  static const inkLight = second;
+  static const ink2Light = Color(0xFF4A5D70);
+  static const ink3Light = Color(0xFF7C8B99);
 
-  static const goodLight = Color(0xFF38A169);
-  static const goodDark = Color(0xFF52C488);
-  static const caution = highlight;
+  static const inkDark = white;
+  static const ink2Dark = Color(0xFFD5E2D8);
+  static const ink3Dark = Color(0xFFA9BCC4);
+
+  // Biometric + zone tones, derived from prime → second → third.
+  static const sleepDeep = Color(0xFF5A7A93);
+  static const sleepLight = prime;
+  static const sleepRem = Color(0xFF8FB3C4);
+  static const awake = third;
+
+  static const z1 = prime;
+  static const z2 = Color(0xFF9CC4A7);
+  static const z3 = Color(0xFF6E8CA0);
+  static const z4 = Color(0xFFFFD98A);
+  static const z5 = third;
+
+  static const goodLight = Color(0xFF4E8C63);
+  static const goodDark = prime;
+  static const caution = third;
 
   static const zoneTones = <Color>[z1, z2, z3, z4, z5];
 }
@@ -90,15 +101,15 @@ class AppPalette extends ThemeExtension<AppPalette> {
     brightness: Brightness.light,
     canvas: Brand.canvasLight,
     card: Brand.cardLight,
-    cardBorder: Color(0x144464AD), // primary @ 8%
+    cardBorder: Color(0x1F2E4052), // slate @ 12%
     fill: Brand.fillLight,
     textPrimary: Brand.inkLight,
     textSecondary: Brand.ink2Light,
     textMuted: Brand.ink3Light,
-    accent: Brand.primary,
-    cta: Brand.primary,
-    onCta: Colors.white,
-    highlight: Brand.highlight,
+    accent: Brand.second,
+    cta: Brand.second,
+    onCta: Brand.white,
+    highlight: Brand.third,
     good: Brand.goodLight,
   );
 
@@ -106,16 +117,16 @@ class AppPalette extends ThemeExtension<AppPalette> {
     brightness: Brightness.dark,
     canvas: Brand.canvasDark,
     card: Brand.cardDark,
-    cardBorder: Color(0x1AA4B0F5), // secondary @ 10%
+    cardBorder: Color(0x33BDD9BF), // prime @ 20%
     fill: Brand.fillDark,
     textPrimary: Brand.inkDark,
     textSecondary: Brand.ink2Dark,
     textMuted: Brand.ink3Dark,
-    accent: Brand.lifted,
-    cta: Brand.primary,
-    onCta: Colors.white,
-    highlight: Brand.highlight,
-    good: Brand.goodDark,
+    accent: Brand.prime,
+    cta: Brand.prime,
+    onCta: Brand.second,
+    highlight: Brand.third,
+    good: Brand.prime,
   );
 
   static AppPalette of(BuildContext context) =>

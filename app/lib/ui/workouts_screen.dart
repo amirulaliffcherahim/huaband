@@ -578,9 +578,9 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
             ZenSectionHeader(
               'Endurance & paces',
               subtitle: c.heatPaces?.dewPointC != null
-                  ? 'VDOT ${c.pmcSnapshot!.vdotCurrent?.toStringAsFixed(1) ?? '—'} · '
-                      'Td ${c.heatPaces!.dewPointC!.toStringAsFixed(1)}°C '
-                      '(+${c.heatPaces!.heatPenaltyPct.toStringAsFixed(1)}%)'
+                  ? '${c.label('VDOT', 'Pace level')} '
+                      '${c.pmcSnapshot!.vdotCurrent?.toStringAsFixed(1) ?? '—'} · '
+                      'heat +${c.heatPaces!.heatPenaltyPct.toStringAsFixed(1)}%'
                   : 'Calibrated from real runs',
             ),
             ZenCard(
@@ -591,19 +591,20 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                     children: [
                       ZenStat(
                           c.pmcSnapshot!.vdotCurrent?.toStringAsFixed(1) ?? '—',
-                          'VDOT'),
+                          c.label('VDOT', 'Pace level')),
                       const SizedBox(width: 18),
                       ZenStat(
                           c.pmcSnapshot!.hmShapePct != null
                               ? '${c.pmcSnapshot!.hmShapePct!.toStringAsFixed(0)}%'
                               : '—',
-                          'HM shape'),
+                          c.label('HM shape', 'Half readiness')),
                       const SizedBox(width: 18),
-                      ZenStat(c.pmcSnapshot!.runTsb.toStringAsFixed(1), 'TSB'),
+                      ZenStat(c.pmcSnapshot!.runTsb.toStringAsFixed(1),
+                          c.label('TSB', 'Freshness')),
                       const Spacer(),
                       ZenStat(
                           c.pmcSnapshot!.monotony7d.toStringAsFixed(2),
-                          'monotony'),
+                          c.label('monotony', 'variety')),
                     ],
                   ),
                   if (c.pmcSnapshot!.predictionsSec.isNotEmpty) ...[
@@ -809,7 +810,8 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
           // ── Recent activity ────────────────────────────────────────────
           ZenSectionHeader(
             'Recent activity',
-            subtitle: totalCount == 0 ? null : '$totalCount sessions',
+            subtitle: c.newWorkoutNotice ??
+                (totalCount == 0 ? null : '$totalCount sessions'),
             trailing: Row(
               children: [
                 if (c.hiddenWorkouts.isNotEmpty)

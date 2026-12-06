@@ -290,11 +290,14 @@ class DashboardScreen extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        Text('Fitness & form (PMC)',
+                        Text(
+                            controller.label('Fitness & form (PMC)',
+                                'Fitness & freshness'),
                             style: AppType.cardTitle(p.textPrimary)),
                         const Spacer(),
                         ZenBadge(
-                          'TSB ${controller.pmcSnapshot!.runTsb.toStringAsFixed(1)}',
+                          '${controller.label('TSB', 'Freshness')} '
+                          '${controller.pmcSnapshot!.runTsb.toStringAsFixed(1)}',
                           color: controller.pmcSnapshot!.runTsb >= 0
                               ? p.good
                               : p.highlight,

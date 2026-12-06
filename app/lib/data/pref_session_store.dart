@@ -303,6 +303,16 @@ class PrefSessionStore implements SessionStore {
     await p.setString('theme_mode', mode);
   }
 
+  Future<bool> loadSimpleMode() async {
+    final p = await _prefs;
+    return p.getBool('simple_mode') ?? true;
+  }
+
+  Future<void> saveSimpleMode(bool value) async {
+    final p = await _prefs;
+    await p.setBool('simple_mode', value);
+  }
+
   Future<void> forgetDevice(String deviceId) async {
     final p = await _prefs;
     await p.remove(_kPairedMac);

@@ -463,6 +463,7 @@ class BandController extends ChangeNotifier {
     hiddenWorkouts = await sessionStore.loadHiddenWorkouts();
     allowedNotifApps = await sessionStore.loadAllowedNotifApps();
     themeMode = await sessionStore.loadThemeMode();
+    simpleMode = await sessionStore.loadSimpleMode();
     showDeviceTab = await sessionStore.loadShowDeviceTab();
     showVerbose = await sessionStore.loadShowVerbose();
     weatherProvider = await sessionStore.loadWeatherProvider();
@@ -996,6 +997,11 @@ class BandController extends ChangeNotifier {
         logger.logInfo('Post-connect companion setup note: $e');
       }
 
+      // Re-apply persisted band settings. They are only sent when toggled, so
+      // after a re-pair or band reset the band silently reverts to defaults
+      // while the UI keeps showing the saved values.
+      await _reapplyBandSettings();
+
       await _linkService(start: true, text: 'Connected to ${band.name}');
       _startAutoSync();
       notifyListeners();
@@ -1024,6 +1030,53 @@ class BandController extends ChangeNotifier {
     } finally {
       _connecting = false;
     }
+  }
+
+  /// Push every persisted device setting to the band after a (re)connect.
+  Future<void> _reapplyBandSettings() async {
+    final t = _transport;
+    final pr = _params;
+    if (t == null || pr == null) return;
+    var applied = 0;
+    Future<void> push(String label, Future<void> Function() fn) async {
+      try {
+        await fn();
+        applied++;
+      } catch (e) {
+        logger.logInfo('Re-apply $label failed: $e');
+      }
+    }
+
+    await push('stand reminder', () async {
+      await t.sendFrames(
+          ActivityReminderPacket.encodeRequest(pr, enabled: standReminder));
+    });
+    await push('raise to wake', () async {
+      await t.sendFrames(RaiseToWakePacket.encodeRequest(pr, raiseToWake));
+    });
+    await push('DND', () async {
+      await t.sendFrames(DndPacket.encodeSet(pr, enabled: dndEnabled));
+    });
+    await push('24h format', () async {
+      await t.sendFrames(DateFormatPacket.encodeRequest(pr, use24h: use24h));
+    });
+    await push('TruSleep', () => setHealthToggle(
+        HealthTogglePacket.trueSleepCmdId, trueSleep));
+    await push('continuous HR', () => setHealthToggle(
+        HealthTogglePacket.continuousHrCmdId, continuousHr));
+    await push('auto SpO2', () => setHealthToggle(
+        HealthTogglePacket.autoSpo2CmdId, autoSpo2));
+    await push('high HR alert', () => setHealthToggle(
+        HealthTogglePacket.highHrAlertCmdId, highHrAlert,
+        threshold: highHrThreshold));
+    await push('low HR alert', () => setHealthToggle(
+        HealthTogglePacket.lowHrAlertCmdId, lowHrAlert,
+        threshold: lowHrThreshold));
+    await push('low SpO2 alert', () => setHealthToggle(
+        HealthTogglePacket.lowSpo2AlertCmdId, lowSpo2Alert,
+        threshold: lowSpo2Threshold));
+    await push('HR zones', pushHrZones);
+    logger.logInfo('Re-applied $applied saved band setting(s)');
   }
 
   Future<void> reconnectSaved() async {
@@ -1097,11 +1150,28 @@ class BandController extends ChangeNotifier {
       );
 
       // Pull workouts & GPS tracks while the RFCOMM link is still hot.
+      final seenBefore = workoutSummaries.map((w) => w.number).toSet();
       await loadWorkouts(days: 30);
+      final freshNumbers =
+          workoutSummaries.map((w) => w.number).where((n) => !seenBefore.contains(n)).toList();
       for (final ref in workoutRefs) {
         if (ref.hasTrack && !workoutTracks.containsKey(ref.number)) {
           await fetchWorkoutTrack(ref);
         }
+      }
+      if (freshNumbers.isNotEmpty) {
+        newWorkoutNotice =
+            '${freshNumbers.length} new workout${freshNumbers.length == 1 ? '' : 's'} synced';
+        logger.logInfo(newWorkoutNotice!);
+        notifyListeners();
+        // Re-upload now that the tracks are attached, so hua-node/Strava see them.
+        try {
+          await api?.uploadWorkouts(
+            pairedMac ?? 'unknown',
+            workoutSummaries,
+            tracks: workoutTracks,
+          );
+        } catch (_) {}
       }
       if (decodedSleepStages.isEmpty) {
         await downloadSequenceFile('sequence_data', days: 3);
@@ -1644,6 +1714,8 @@ class BandController extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ F3 workouts
+  String? newWorkoutNotice;
+
   Future<void> loadWorkouts({int days = 30}) async {
     final d = _dispatcher;
     if (d == null) return;
@@ -1750,6 +1822,17 @@ class BandController extends ChangeNotifier {
     final a = api;
     if (a == null) return (ok: false, message: 'No server configured');
     return a.pushWorkoutToStrava(canonicalId, device: pairedMac ?? 'default');
+  }
+
+  /// Layman wording (on) vs technical analytics terms (off).
+  bool simpleMode = true;
+
+  String label(String technical, String layman) => simpleMode ? layman : technical;
+
+  Future<void> setSimpleMode(bool value) async {
+    simpleMode = value;
+    await sessionStore.saveSimpleMode(value);
+    notifyListeners();
   }
 
   double? bodyHeightCm;
