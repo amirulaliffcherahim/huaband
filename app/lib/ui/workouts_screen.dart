@@ -13,7 +13,9 @@ import 'design/app_typography.dart';
 import 'design/blurred_sheet.dart';
 import 'design/zen_card.dart';
 import 'design/zen_charts.dart';
+import 'design/zen_segmented_control.dart';
 import 'widgets/band_status_pill.dart';
+import 'widgets/run_route_map.dart';
 
 /// Activity: the workout and run-planning hub.
 class WorkoutsScreen extends StatefulWidget {
@@ -31,6 +33,9 @@ class WorkoutsScreen extends StatefulWidget {
 }
 
 class _WorkoutsScreenState extends State<WorkoutsScreen> {
+  String _selectedRecordDist = '1k';
+  static const _shareChannel = MethodChannel('com.huaband.app/rfcomm');
+
   @override
   void initState() {
     super.initState();
@@ -165,10 +170,10 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
             ),
           ),
 
-          // ── Weekly Overview, Streaks & Trophy Case (Sprint B) ──────────
+          // ── Weekly / Monthly / Yearly Progress & Cumulative Chart ──────
           if (c.overview != null) ...[
             ZenSectionHeader(
-              'Weekly progress',
+              'Training progress',
               subtitle:
                   '${c.overview!.allSportStreakWeeks}w streak (best ${c.overview!.longestStreakWeeks}w) · '
                   'Eddington E=${c.overview!.eddingtonKm}',
@@ -177,6 +182,43 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // Week / Month / Year switch + range chips
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ZenSegmentedControl<String>(
+                          segments: const [
+                            (value: 'week', label: 'Week'),
+                            (value: 'month', label: 'Month'),
+                            (value: 'year', label: 'Year'),
+                          ],
+                          selected: c.overviewGranularity,
+                          onChanged: (g) => c.setOverviewFilter(granularity: g),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (c.overviewGranularity != 'year') ...[
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final r in const ['3M', '6M', 'YTD', '1Y', 'ALL'])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                label: Text(r),
+                                selected: c.overviewRange == r,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) => c.setOverviewFilter(range: r),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
                   // M-S 7-day strip
                   if (c.overview!.currentWeek.isNotEmpty)
                     Row(
@@ -211,7 +253,8 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                               const SizedBox(height: 4),
                               Text(
                                 ((d['distance_m'] as num?)?.toInt() ?? 0) > 0
-                                    ? '${(((d['distance_m'] as num).toDouble()) / 1000).toStringAsFixed(1)}'
+                                    ? (((d['distance_m'] as num).toDouble()) / 1000)
+                                        .toStringAsFixed(1)
                                     : '·',
                                 style: AppType.numeric(p.textMuted,
                                     size: 10, weight: 580),
@@ -220,26 +263,29 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                           ),
                       ],
                     ),
-                  if (c.overview!.weeklyBars.length >= 2) ...[
+                  if (c.overview!.weeklyBars.isNotEmpty) ...[
                     const SizedBox(height: 14),
-                    Text('13-week running volume (km)',
-                        style: AppType.label(p.textMuted, size: 11.5)),
+                    Text(
+                      '${c.overviewGranularity == 'week' ? 'Weekly' : c.overviewGranularity == 'month' ? 'Monthly' : 'Yearly'} running volume (scroll horizontally)',
+                      style: AppType.label(p.textMuted, size: 11.5),
+                    ),
                     const SizedBox(height: 6),
-                    ZenBarChart(
+                    ZenScrollableBarChart(
                       bars: [
                         for (final b in c.overview!.weeklyBars)
                           (
-                            label: b['week_start'].toString().substring(8),
-                            value: (((b['distance_m'] as num?)?.toDouble() ?? 0) /
-                                    1000)
-                                .round(),
+                            label: (b['label'] ?? b['week_start'] ?? '').toString(),
+                            value: ((b['distance_m'] as num?)?.toDouble() ?? 0) / 1000,
                           ),
                       ],
-                      highlightIndex: c.overview!.weeklyBars.length - 1,
                       color: p.accent,
-                      format: (v) => '${v}k',
-                      height: 100,
+                      unit: 'km',
+                      height: 126,
                     ),
+                  ],
+                  if (c.overview!.cumulative != null) ...[
+                    const SizedBox(height: 14),
+                    ZenCumulativeChart(curve: c.overview!.cumulative!),
                   ],
                   if (c.overview!.heatmap.isNotEmpty) ...[
                     const SizedBox(height: 14),
@@ -271,6 +317,108 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                       ],
                     ),
                   ],
+                ],
+              ),
+            ),
+          ],
+
+          // ── Top 5 Personal Records (400m -> 42.2k, linked to runs) ────
+          if (c.topRecords != null && c.topRecords!.distances.isNotEmpty) ...[
+            const ZenSectionHeader(
+              'Top 5 records',
+              subtitle: 'Elapsed time · tap any effort to open run',
+            ),
+            ZenCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final dist in c.topRecords!.distances)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(dist.toUpperCase()),
+                              selected: _selectedRecordDist == dist,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) =>
+                                  setState(() => _selectedRecordDist = dist),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  if ((c.topRecords!.records[_selectedRecordDist] ?? const [])
+                      .isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'No recorded $_selectedRecordDist effort yet.',
+                        style: AppType.caption(p.textMuted, size: 12),
+                      ),
+                    )
+                  else
+                    for (final r
+                        in c.topRecords!.records[_selectedRecordDist]!)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => _openRecordRun(r),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 7, horizontal: 4),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 26,
+                                child: Text(
+                                  r.rank == 1
+                                      ? '#1'
+                                      : r.rank == 2
+                                          ? '#2'
+                                          : r.rank == 3
+                                              ? '#3'
+                                              : '#${r.rank}',
+                                  style: AppType.numeric(
+                                    r.rank <= 3 ? p.highlight : p.textMuted,
+                                    size: 12.5,
+                                    weight: 750,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      r.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppType.rowTitle(p.textPrimary),
+                                    ),
+                                    Text(
+                                      '${r.date} · ${_fmtPaceSec(r.paceSecPerKm)} · '
+                                      '${r.speedKmh.toStringAsFixed(1)} km/h',
+                                      style: AppType.caption(p.textMuted,
+                                          size: 11),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                _dur(Duration(seconds: r.elapsedSec)),
+                                style: AppType.numeric(p.textPrimary,
+                                    size: 14, weight: 700),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(Icons.chevron_right_rounded,
+                                  size: 18, color: p.textMuted),
+                            ],
+                          ),
+                        ),
+                      ),
                 ],
               ),
             ),
@@ -851,6 +999,10 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   ZenStat(_stravaPace(a), 'pace'),
                 ],
               ),
+              if (sci != null && sci.trackPoints.length >= 2) ...[
+                const SizedBox(height: 14),
+                ZenRouteMapReplay(trackPoints: sci.trackPoints),
+              ],
               if (sci != null && sci.scrubPoints.length >= 2) ...[
                 const SizedBox(height: 14),
                 ZenRunScrubChart(points: sci.scrubPoints),
@@ -1157,115 +1309,197 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
     notesCtrl.dispose();
   }
 
+  void _openRecordRun(RecordEffort r) {
+    final match = c.stravaActivities
+        .where((a) => a.id == r.stravaId || 'strava:${a.id}' == r.canonicalId)
+        .firstOrNull;
+    if (match != null) {
+      _showStravaDetail(match);
+      return;
+    }
+    _showStravaDetail(StravaActivity(
+      id: r.stravaId ?? r.canonicalId,
+      name: r.title,
+      sportType: 'Run',
+      distanceM: r.distanceM.toDouble(),
+      movingSec: r.elapsedSec,
+      elapsedSec: r.elapsedSec,
+      avgHr: r.avgHrBpm,
+    ));
+  }
+
   Future<void> _openShareSticker(StravaActivity a, RunDeepDive sci) async {
     final key = GlobalKey();
     final p = context.palette;
     final streak = c.overview?.allSportStreakWeeks ?? 0;
+    String bgMode = 'transparent'; // 'transparent' | 'dark' | 'light'
+    bool hideEnds = true;
 
     await showBlurredSheet<void>(
       context,
-      title: 'Transparent share sticker',
-      builder: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              color: Colors.black.withValues(alpha: 0.35),
-            ),
-            child: RepaintBoundary(
-              key: key,
-              child: Container(
-                color: Colors.transparent,
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      a.name.toUpperCase(),
-                      style: AppType.label(Colors.white70, size: 11),
+      title: 'Social post studio',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final isLight = bgMode == 'light';
+          final fg = isLight ? const Color(0xFF101828) : Colors.white;
+          final fgMuted = isLight ? const Color(0xFF475467) : Colors.white70;
+          final cardBg = bgMode == 'transparent'
+              ? Colors.transparent
+              : bgMode == 'light'
+                  ? const Color(0xFFF8FAFC)
+                  : const Color(0xFF0E131E);
+          final pts = trimRouteEndpoints(sci.trackPoints, hideEndpoints: hideEnds);
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Style presets + privacy toggle
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final m in const [
+                    ('transparent', 'Transparent'),
+                    ('dark', 'Clean Dark'),
+                    ('light', 'Clean Light'),
+                  ])
+                    ChoiceChip(
+                      label: Text(m.$2),
+                      selected: bgMode == m.$1,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setLocal(() => bgMode = m.$1),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _km(a.distanceM.round()),
-                      style: AppType.numeric(Colors.white,
-                          size: 38, weight: 800),
+                  FilterChip(
+                    label: const Text('Hide 200m ends'),
+                    selected: hideEnds,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (v) => setLocal(() => hideEnds = v),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Preview frame (checker/dim backdrop shows transparency)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  color: Colors.black.withValues(alpha: 0.35),
+                ),
+                child: RepaintBoundary(
+                  key: key,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: bgMode == 'transparent'
+                          ? null
+                          : BorderRadius.circular(20),
                     ),
-                    const SizedBox(height: 6),
-                    Row(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 20, vertical: 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          'GAP ${_fmtPaceSec(sci.avgGapSecPerKm ?? (a.distanceM > 0 ? a.movingSec / (a.distanceM / 1000) : null))}',
-                          style: AppType.numeric(Colors.white,
-                              size: 14, weight: 650),
-                        ),
-                        const SizedBox(width: 14),
-                        Text(
-                          _dur(Duration(seconds: a.movingSec)),
-                          style: AppType.numeric(Colors.white70,
-                              size: 14, weight: 650),
-                        ),
-                        if (streak > 0) ...[
-                          const SizedBox(width: 14),
-                          Text(
-                            '${streak}w streak',
-                            style: AppType.label(p.highlight, size: 12),
+                        if (pts.length >= 2) ...[
+                          SizedBox(
+                            height: 120,
+                            width: double.infinity,
+                            child: CustomPaint(
+                              painter: RouteSilhouettePainter(
+                                points: pts,
+                                lineColor: p.accent,
+                                dotColor: p.highlight,
+                                strokeWidth: 3.4,
+                              ),
+                            ),
                           ),
+                          const SizedBox(height: 10),
                         ],
+                        Text(
+                          a.name.toUpperCase(),
+                          style: AppType.label(fgMuted, size: 11),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _km(a.distanceM.round()),
+                          style: AppType.numeric(fg, size: 38, weight: 800),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 14,
+                          runSpacing: 4,
+                          children: [
+                            Text(
+                              'GAP ${_fmtPaceSec(sci.avgGapSecPerKm ?? (a.distanceM > 0 ? a.movingSec / (a.distanceM / 1000) : null))}',
+                              style: AppType.numeric(fg, size: 13.5, weight: 650),
+                            ),
+                            Text(
+                              _dur(Duration(seconds: a.movingSec)),
+                              style: AppType.numeric(fgMuted,
+                                  size: 13.5, weight: 650),
+                            ),
+                            if (a.avgHr != null)
+                              Text(
+                                '${a.avgHr!.round()} bpm',
+                                style: AppType.numeric(fgMuted,
+                                    size: 13.5, weight: 650),
+                              ),
+                            if (streak > 0)
+                              Text(
+                                '${streak}w streak',
+                                style: AppType.label(p.highlight, size: 12),
+                              ),
+                          ],
+                        ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Close'),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                onPressed: () async {
-                  try {
-                    final boundary = key.currentContext?.findRenderObject()
-                        as RenderRepaintBoundary?;
-                    if (boundary == null) return;
-                    final img = await boundary.toImage(pixelRatio: 3.0);
-                    final bytes = await img.toByteData(
-                        format: ui.ImageByteFormat.png);
-                    if (bytes == null) return;
-                    final out = File(
-                        '/data/user/0/com.huaband.app/files/sticker-${a.id}.png');
-                    await out.writeAsBytes(bytes.buffer.asUint8List());
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                            content: Text(
-                                'Saved 3x transparent PNG (${bytes.lengthInBytes ~/ 1024} KB)')),
-                      );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Export failed: $e')),
-                      );
-                    }
-                  }
-                },
-                icon: const Icon(Icons.download_rounded, size: 17),
-                label: const Text('Save 3x PNG'),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: const Text('Close'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      try {
+                        final boundary = key.currentContext?.findRenderObject()
+                            as RenderRepaintBoundary?;
+                        if (boundary == null) return;
+                        final img = await boundary.toImage(pixelRatio: 3.0);
+                        final bd = await img.toByteData(
+                            format: ui.ImageByteFormat.png);
+                        if (bd == null) return;
+                        final pngBytes = bd.buffer.asUint8List();
+                        await _shareChannel.invokeMethod('shareImage', {
+                          'bytes': pngBytes,
+                          'fileName': 'huaband-${a.id}.png',
+                        });
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Share failed: $e')),
+                          );
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.ios_share_rounded, size: 17),
+                    label: const Text('Share 3x PNG'),
+                  ),
+                ],
               ),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
   }

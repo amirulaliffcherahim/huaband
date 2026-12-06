@@ -226,6 +226,39 @@ object RfcommBridge {
                         closeSocket()
                         result.success(null)
                     }
+                    "shareImage" -> {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val fileName = call.argument<String>("fileName") ?: "huaband-sticker.png"
+                        if (bytes == null) {
+                            result.error("BAD_ARGS", "bytes required", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val dir = java.io.File(appCtx.cacheDir, "stickers")
+                            if (!dir.exists()) dir.mkdirs()
+                            val outFile = java.io.File(dir, fileName)
+                            outFile.writeBytes(bytes)
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                appCtx,
+                                "${appCtx.packageName}.fileprovider",
+                                outFile
+                            )
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "image/png"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                clipData = android.content.ClipData.newUri(appCtx.contentResolver, fileName, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val chooser = Intent.createChooser(intent, "Share workout sticker").apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            appCtx.startActivity(chooser)
+                            result.success(outFile.absolutePath)
+                        } catch (e: Exception) {
+                            result.error("SHARE", e.message, null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

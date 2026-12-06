@@ -501,16 +501,28 @@ class HealthApi {
 
   Future<OverviewSnapshot?> overview(
     String device, {
+    String granularity = 'week',
     String range = '3M',
     String sport = 'run',
   }) async {
     final m = await _request(
       'GET',
-      _uri('/api/analytics/overview',
-          {'device': device, 'range': range, 'sport': sport}),
+      _uri('/api/analytics/overview', {
+        'device': device,
+        'granularity': granularity,
+        'range': range,
+        'sport': sport,
+      }),
     );
     if (m == null) return null;
     return OverviewSnapshot.fromJson(m);
+  }
+
+  Future<RecordsSnapshot?> records(String device) async {
+    final m = await _request(
+        'GET', _uri('/api/analytics/records', {'device': device}));
+    if (m == null) return null;
+    return RecordsSnapshot.fromJson(m);
   }
 
   Future<AchievementsSnapshot?> achievements(String device) async {
@@ -1103,6 +1115,7 @@ class RunDeepDive {
   final double? dewPointC;
   final double? heatPenaltyPct;
   final List<RunScrubPoint> scrubPoints;
+  final List<RunGpsPoint> trackPoints;
   final Map<String, dynamic>? annotation;
 
   const RunDeepDive({
@@ -1118,6 +1131,7 @@ class RunDeepDive {
     this.dewPointC,
     this.heatPenaltyPct,
     this.scrubPoints = const [],
+    this.trackPoints = const [],
     this.annotation,
   });
 
@@ -1130,6 +1144,7 @@ class RunDeepDive {
     final dec = (phy['decoupling'] as Map?)?.cast<String, dynamic>() ?? const {};
     final sc = (a['scrub_series'] as Map?)?.cast<String, dynamic>() ?? const {};
     final wx = (m['weather'] as Map?)?.cast<String, dynamic>();
+    final tpRaw = (a['track_points'] as List?) ?? const [];
     return RunDeepDive(
       canonicalId: a['canonical_id']?.toString() ?? '',
       avgGapSecPerKm: (sum['avg_gap_sec_per_km'] as num?)?.toDouble(),
@@ -1146,9 +1161,42 @@ class RunDeepDive {
           .whereType<Map>()
           .map((e) => RunScrubPoint.fromJson(e.cast<String, dynamic>()))
           .toList(),
+      trackPoints: [
+        for (final row in tpRaw)
+          if (row is List && row.length >= 4) RunGpsPoint.fromList(row),
+      ],
       annotation: (m['annotation'] as Map?)?.cast<String, dynamic>(),
     );
   }
+}
+
+class RunGpsPoint {
+  final double lat;
+  final double lon;
+  final int tSec;
+  final int distM;
+  final double? gapSecPerKm;
+  final int? hrBpm;
+
+  const RunGpsPoint({
+    required this.lat,
+    required this.lon,
+    required this.tSec,
+    required this.distM,
+    this.gapSecPerKm,
+    this.hrBpm,
+  });
+
+  factory RunGpsPoint.fromList(List row) => RunGpsPoint(
+        lat: (row[0] as num).toDouble(),
+        lon: (row[1] as num).toDouble(),
+        tSec: (row[2] as num).toInt(),
+        distM: (row[3] as num).toInt(),
+        gapSecPerKm: row.length > 4 && row[4] is num
+            ? (row[4] as num).toDouble()
+            : null,
+        hrBpm: row.length > 5 && row[5] is num ? (row[5] as num).toInt() : null,
+      );
 }
 
 class ShoeItem {
@@ -1176,6 +1224,8 @@ class ShoeItem {
 }
 
 class OverviewSnapshot {
+  final String granularity;
+  final String range;
   final int allSportStreakWeeks;
   final int longestStreakWeeks;
   final int runStreakWeeks;
@@ -1184,9 +1234,12 @@ class OverviewSnapshot {
   final int eddingtonNextKm;
   final List<Map<String, dynamic>> currentWeek;
   final List<Map<String, dynamic>> weeklyBars;
+  final CumulativeCurve? cumulative;
   final List<Map<String, dynamic>> heatmap;
 
   const OverviewSnapshot({
+    this.granularity = 'week',
+    this.range = '3M',
     this.allSportStreakWeeks = 0,
     this.longestStreakWeeks = 0,
     this.runStreakWeeks = 0,
@@ -1195,6 +1248,7 @@ class OverviewSnapshot {
     this.eddingtonNextKm = 1,
     this.currentWeek = const [],
     this.weeklyBars = const [],
+    this.cumulative,
     this.heatmap = const [],
   });
 
@@ -1203,7 +1257,10 @@ class OverviewSnapshot {
     final all = (st['all_sport'] as Map?)?.cast<String, dynamic>() ?? const {};
     final run = (st['running'] as Map?)?.cast<String, dynamic>() ?? const {};
     final ed = (m['eddington'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final cum = (m['cumulative'] as Map?)?.cast<String, dynamic>();
     return OverviewSnapshot(
+      granularity: m['granularity']?.toString() ?? 'week',
+      range: m['range']?.toString() ?? '3M',
       allSportStreakWeeks: (all['current_weeks'] as num?)?.toInt() ?? 0,
       longestStreakWeeks: (all['longest_weeks'] as num?)?.toInt() ?? 0,
       runStreakWeeks: (run['current_weeks'] as num?)?.toInt() ?? 0,
@@ -1218,10 +1275,113 @@ class OverviewSnapshot {
           .whereType<Map>()
           .map((e) => e.cast<String, dynamic>())
           .toList(),
+      cumulative: cum != null ? CumulativeCurve.fromJson(cum) : null,
       heatmap: ((m['heatmap'] as List?) ?? const [])
           .whereType<Map>()
           .map((e) => e.cast<String, dynamic>())
           .toList(),
+    );
+  }
+}
+
+class CumulativeCurve {
+  final String mode;
+  final String currentLabel;
+  final String previousLabel;
+  final int totalDays;
+  final int todayDay;
+  final List<double> currentKm;
+  final List<double> previousKm;
+  final double deltaKm;
+
+  const CumulativeCurve({
+    required this.mode,
+    required this.currentLabel,
+    required this.previousLabel,
+    required this.totalDays,
+    required this.todayDay,
+    required this.currentKm,
+    required this.previousKm,
+    required this.deltaKm,
+  });
+
+  factory CumulativeCurve.fromJson(Map<String, dynamic> m) => CumulativeCurve(
+        mode: m['mode']?.toString() ?? 'ytd',
+        currentLabel: m['current_label']?.toString() ?? '',
+        previousLabel: m['previous_label']?.toString() ?? '',
+        totalDays: (m['total_days'] as num?)?.toInt() ?? 365,
+        todayDay: (m['today_day'] as num?)?.toInt() ?? 1,
+        currentKm: ((m['current_km'] as List?) ?? const [])
+            .map((e) => (e as num).toDouble())
+            .toList(),
+        previousKm: ((m['previous_km'] as List?) ?? const [])
+            .map((e) => (e as num).toDouble())
+            .toList(),
+        deltaKm: (m['delta_km'] as num?)?.toDouble() ?? 0,
+      );
+}
+
+class RecordEffort {
+  final int rank;
+  final String canonicalId;
+  final String? stravaId;
+  final String title;
+  final String date;
+  final int distanceM;
+  final int elapsedSec;
+  final double paceSecPerKm;
+  final double speedKmh;
+  final double? avgHrBpm;
+
+  const RecordEffort({
+    required this.rank,
+    required this.canonicalId,
+    this.stravaId,
+    required this.title,
+    required this.date,
+    required this.distanceM,
+    required this.elapsedSec,
+    required this.paceSecPerKm,
+    required this.speedKmh,
+    this.avgHrBpm,
+  });
+
+  factory RecordEffort.fromJson(Map<String, dynamic> m) => RecordEffort(
+        rank: (m['rank'] as num?)?.toInt() ?? 1,
+        canonicalId: m['canonical_id']?.toString() ?? '',
+        stravaId: m['strava_id']?.toString(),
+        title: m['title']?.toString() ?? 'Run',
+        date: m['date']?.toString() ?? '',
+        distanceM: (m['distance_m'] as num?)?.toInt() ?? 0,
+        elapsedSec: (m['elapsed_s'] as num?)?.toInt() ?? 0,
+        paceSecPerKm: (m['pace_sec_per_km'] as num?)?.toDouble() ?? 0,
+        speedKmh: (m['speed_kmh'] as num?)?.toDouble() ?? 0,
+        avgHrBpm: (m['avg_hr_bpm'] as num?)?.toDouble(),
+      );
+}
+
+class RecordsSnapshot {
+  final List<String> distances;
+  final Map<String, List<RecordEffort>> records;
+
+  const RecordsSnapshot({
+    this.distances = const [],
+    this.records = const {},
+  });
+
+  factory RecordsSnapshot.fromJson(Map<String, dynamic> m) {
+    final recRaw = (m['records'] as Map?) ?? const {};
+    return RecordsSnapshot(
+      distances: ((m['distances'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      records: {
+        for (final e in recRaw.entries)
+          e.key.toString(): ((e.value as List?) ?? const [])
+              .whereType<Map>()
+              .map((x) => RecordEffort.fromJson(x.cast<String, dynamic>()))
+              .toList(),
+      },
     );
   }
 }

@@ -1017,3 +1017,270 @@ class _OvernightHrPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _OvernightHrPainter old) => old.samples != samples;
 }
+
+/// Horizontally scrollable bar chart with a PINNED left Y-axis so scale labels
+/// never disappear while scrolling through 52 weeks / 12 months / years.
+class ZenScrollableBarChart extends StatelessWidget {
+  final List<({String label, double value})> bars;
+  final double height;
+  final Color color;
+  final String unit;
+  final double barSlotWidth;
+
+  const ZenScrollableBarChart({
+    super.key,
+    required this.bars,
+    required this.color,
+    this.height = 128,
+    this.unit = 'km',
+    this.barSlotWidth = 38,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    if (bars.isEmpty) {
+      return SizedBox(
+        height: 48,
+        child: Center(
+          child: Text('No data in range',
+              style: AppType.caption(p.textMuted, size: 12)),
+        ),
+      );
+    }
+    final maxV = math.max(
+        1.0, bars.map((b) => b.value).reduce((a, b) => a > b ? a : b));
+    final midV = maxV / 2;
+
+    return SizedBox(
+      height: height,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Pinned left Y-axis
+          SizedBox(
+            width: 36,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 20, top: 4),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text('${maxV.round()}$unit',
+                      style: AppType.numeric(p.textMuted, size: 9.5, weight: 560)),
+                  Text('${midV.round()}',
+                      style: AppType.numeric(p.textMuted, size: 9.5, weight: 520)),
+                  Text('0',
+                      style: AppType.numeric(p.textMuted, size: 9.5, weight: 520)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              reverse: true, // opens at the newest bar, scrolls smoothly left
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (var i = 0; i < bars.length; i++)
+                    SizedBox(
+                      width: barSlotWidth,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          if (bars[i].value > 0)
+                            Text(
+                              bars[i].value >= 10
+                                  ? '${bars[i].value.round()}'
+                                  : bars[i].value.toStringAsFixed(1),
+                              style: AppType.numeric(p.textMuted,
+                                  size: 9.5, weight: 600),
+                            )
+                          else
+                            const SizedBox(height: 12),
+                          const SizedBox(height: 3),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.bottomCenter,
+                              child: FractionallySizedBox(
+                                heightFactor:
+                                    (bars[i].value / maxV).clamp(0.03, 1.0),
+                                child: Container(
+                                  width: 22,
+                                  decoration: BoxDecoration(
+                                    color: i == bars.length - 1
+                                        ? color
+                                        : color.withValues(alpha: 0.45),
+                                    borderRadius: const BorderRadius.vertical(
+                                        top: Radius.circular(6)),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            bars[i].label,
+                            maxLines: 1,
+                            overflow: TextOverflow.clip,
+                            style: AppType.caption(p.textMuted, size: 9.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Strava-style Day-of-Period (Day 1..N) Cumulative Volume Comparison Chart.
+/// Previous period renders full dashed line; current period caps at today (Day k)
+/// with exact delta computed at Day k.
+class ZenCumulativeChart extends StatelessWidget {
+  final CumulativeCurve curve;
+  final double height;
+
+  const ZenCumulativeChart({
+    super.key,
+    required this.curve,
+    this.height = 120,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final ahead = curve.deltaKm >= 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              'Cumulative (${curve.currentLabel} vs ${curve.previousLabel})',
+              style: AppType.label(p.textMuted, size: 11.5),
+            ),
+            const Spacer(),
+            Text(
+              '${ahead ? '+' : ''}${curve.deltaKm.toStringAsFixed(1)} km',
+              style: AppType.numeric(
+                ahead ? p.good : p.highlight,
+                size: 12,
+                weight: 700,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: height,
+          width: double.infinity,
+          child: CustomPaint(
+            painter: _CumulativePainter(
+              currentKm: curve.currentKm,
+              previousKm: curve.previousKm,
+              curColor: p.accent,
+              fillColor: p.accent.withValues(alpha: p.isDark ? 0.18 : 0.12),
+              prevColor: p.textMuted.withValues(alpha: 0.55),
+              gridColor: p.textMuted.withValues(alpha: 0.14),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CumulativePainter extends CustomPainter {
+  final List<double> currentKm;
+  final List<double> previousKm;
+  final Color curColor;
+  final Color fillColor;
+  final Color prevColor;
+  final Color gridColor;
+
+  _CumulativePainter({
+    required this.currentKm,
+    required this.previousKm,
+    required this.curColor,
+    required this.fillColor,
+    required this.prevColor,
+    required this.gridColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final totalPts = math.max(currentKm.length, previousKm.length);
+    if (totalPts < 2) return;
+    final w = size.width;
+    final h = size.height;
+    final maxV = math.max(
+      5.0,
+      [...currentKm, ...previousKm].fold<double>(0, math.max),
+    );
+    double xOf(int i) => (i / (totalPts - 1)) * w;
+    double yOf(double v) => h - 6 - (v / maxV) * (h - 14);
+
+    // Gridlines
+    final gp = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(0, yOf(maxV / 2)), Offset(w, yOf(maxV / 2)), gp);
+    canvas.drawLine(Offset(0, h - 6), Offset(w, h - 6), gp);
+
+    // Previous period (dashed benchmark across full period)
+    if (previousKm.length >= 2) {
+      final pp = Paint()
+        ..color = prevColor
+        ..strokeWidth = 1.4
+        ..style = PaintingStyle.stroke;
+      for (var i = 0; i < previousKm.length - 1; i += 2) {
+        canvas.drawLine(
+          Offset(xOf(i), yOf(previousKm[i])),
+          Offset(xOf(i + 1), yOf(previousKm[i + 1])),
+          pp,
+        );
+      }
+    }
+
+    // Current period (solid + fill capped at today Day k)
+    if (currentKm.isNotEmpty) {
+      final line = Path();
+      final fill = Path()..moveTo(0, h - 6);
+      for (var i = 0; i < currentKm.length; i++) {
+        final x = xOf(i);
+        final y = yOf(currentKm[i]);
+        if (i == 0) line.moveTo(x, y);
+        else line.lineTo(x, y);
+        fill.lineTo(x, y);
+      }
+      fill
+        ..lineTo(xOf(currentKm.length - 1), h - 6)
+        ..close();
+      canvas.drawPath(fill, Paint()..color = fillColor);
+      canvas.drawPath(
+        line,
+        Paint()
+          ..color = curColor
+          ..strokeWidth = 2.2
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.drawCircle(
+        Offset(xOf(currentKm.length - 1), yOf(currentKm.last)),
+        3.5,
+        Paint()..color = curColor,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CumulativePainter old) =>
+      old.currentKm != currentKm || old.previousKm != previousKm;
+}

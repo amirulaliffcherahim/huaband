@@ -188,6 +188,9 @@ class BandController extends ChangeNotifier {
   List<ShoeItem> shoes = const [];
   OverviewSnapshot? overview;
   AchievementsSnapshot? achievements;
+  RecordsSnapshot? topRecords;
+  String overviewGranularity = 'week';
+  String overviewRange = '6M';
 
   // F3 - phone-assisted GPS
   Timer? _gpsTimer;
@@ -612,10 +615,17 @@ class BandController extends ChangeNotifier {
       if (hp != null) heatPaces = hp;
       final sh = await a.shoes(pairedMac ?? 'default');
       if (sh.isNotEmpty) shoes = sh;
-      final ov = await a.overview(pairedMac ?? 'default', range: '3M', sport: 'run');
+      final ov = await a.overview(
+        pairedMac ?? 'default',
+        granularity: overviewGranularity,
+        range: overviewRange,
+        sport: 'run',
+      );
       if (ov != null) overview = ov;
       final ach = await a.achievements(pairedMac ?? 'default');
       if (ach != null) achievements = ach;
+      final recs = await a.records(pairedMac ?? 'default');
+      if (recs != null) topRecords = recs;
     } catch (e) {
       logger.logInfo('Strava/endurance fetch skipped: $e');
     }
@@ -1734,6 +1744,24 @@ class BandController extends ChangeNotifier {
     final a = api;
     if (a == null) return (ok: false, message: 'No server configured');
     return a.pushWorkoutToStrava(canonicalId, device: pairedMac ?? 'default');
+  }
+
+  Future<void> setOverviewFilter({String? granularity, String? range}) async {
+    if (granularity != null) overviewGranularity = granularity;
+    if (range != null) overviewRange = range;
+    notifyListeners();
+    final a = api;
+    if (a == null) return;
+    final ov = await a.overview(
+      pairedMac ?? 'default',
+      granularity: overviewGranularity,
+      range: overviewRange,
+      sport: 'run',
+    );
+    if (ov != null) {
+      overview = ov;
+      notifyListeners();
+    }
   }
 
   /// Push Strava athlete profile (weight/sex) to the band via `07/02`.
