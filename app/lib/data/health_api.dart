@@ -403,6 +403,38 @@ class HealthApi {
     }
   }
 
+  /// Names of `.hwt` faces already sitting in the server's watchface library.
+  Future<List<String>> listServerWatchfaces() async {
+    final m = await _request('GET', _uri('/api/watchfaces'));
+    if (m == null) return const [];
+    final list = (m['watchfaces'] as List?) ?? const [];
+    return [
+      for (final e in list)
+        if ((e as Map)['fileName'] != null) e['fileName'].toString(),
+    ];
+  }
+
+  /// Raw `.hwt` bytes for a named face in the server library.
+  Future<Uint8List?> fetchWatchfaceBytes(String fileName) async {
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await client
+          .getUrl(_uri('/api/watchfaces/${Uri.encodeComponent(fileName)}'))
+          .timeout(timeout);
+      final r = await req.close().timeout(timeout);
+      if (r.statusCode != 200) return null;
+      final builder = BytesBuilder();
+      await for (final chunk in r) {
+        builder.add(chunk);
+      }
+      return builder.toBytes();
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<StravaStatsSnapshot?> stravaStats() async {
     final m = await _request('GET', _uri('/api/strava/stats'));
     if (m == null) return null;

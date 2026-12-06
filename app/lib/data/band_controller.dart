@@ -1778,6 +1778,21 @@ class BandController extends ChangeNotifier {
     }
   }
 
+  Future<List<String>> listServerWatchfaces() async {
+    final a = api;
+    if (a == null) return const [];
+    return a.listServerWatchfaces();
+  }
+
+  /// Install a `.hwt` already sitting in the server library.
+  Future<bool> installWatchfaceFromServer(String fileName) async {
+    final a = api;
+    if (a == null) return false;
+    final bytes = await a.fetchWatchfaceBytes(fileName);
+    if (bytes == null || bytes.isEmpty) return false;
+    return uploadWatchface(fileName, bytes);
+  }
+
   Future<bool> createAndInstallCustomWatchface({
     required String name,
     required String bgColor,

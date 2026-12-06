@@ -431,10 +431,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
           subtitle: c.watchfaceParams != null
               ? '${c.watchfaces.length} installed · max ${c.watchfaceParams!.maxVersion}'
               : '${c.watchfaces.length} installed',
-          trailing: ZenActionPill(
-            icon: Icons.add_rounded,
-            label: 'Create',
-            onPressed: _busy ? null : _createCustomWatchface,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ZenActionPill(
+                icon: Icons.cloud_download_outlined,
+                label: 'Server',
+                onPressed: _busy ? null : _installFromServer,
+              ),
+              const SizedBox(width: 8),
+              ZenActionPill(
+                icon: Icons.add_rounded,
+                label: 'Create',
+                onPressed: _busy ? null : _createCustomWatchface,
+              ),
+            ],
           ),
         ),
         if (c.watchfaceUploadProgress != null)
@@ -1062,6 +1073,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       _toast(ok ? 'Custom watchface uploaded' : 'Watchface upload failed');
     });
+  }
+
+  /// Install a `.hwt` that already lives in the hua-node library. Nothing is
+  /// written to the tablet: the bytes stream straight into the band upload.
+  Future<void> _installFromServer() async {
+    final names = await c.listServerWatchfaces();
+    if (!mounted) return;
+    if (names.isEmpty) {
+      _toast('No watchfaces in the server library yet');
+      return;
+    }
+    final picked = await showBlurredSheet<String>(
+      context,
+      title: 'Install from server',
+      builder: (ctx) {
+        final p = ctx.palette;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'hua-node library · ${names.length} face(s)',
+              style: AppType.caption(p.textMuted, size: 11.5),
+            ),
+            const SizedBox(height: 8),
+            for (final n in names)
+              InkWell(
+                onTap: () => Navigator.of(ctx).pop(n),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.watch_outlined, size: 18, color: p.accent),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(n,
+                            style: AppType.rowTitle(p.textPrimary),
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                      Icon(Icons.chevron_right_rounded,
+                          size: 18, color: p.textMuted),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+    if (picked == null) return;
+    await _run(() async {
+      final ok = await c.installWatchfaceFromServer(picked);
+      if (!ok) throw Exception('upload failed');
+    }, 'Installed ${picked.replaceAll('.hwt', '')}');
   }
 
   Future<void> _pickAndInstallHwt() async {
