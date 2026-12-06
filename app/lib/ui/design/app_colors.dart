@@ -1,64 +1,64 @@
 import 'package:flutter/material.dart';
 
-/// Brand tokens. A strict four-colour system: sage prime, slate second,
-/// amber third, and pure white highlight. Everything else (neutrals, zone
-/// tones, sleep stages) is derived from those four, so no fifth hue can appear.
+/// Brand tokens — "Coastal Pulse" 2-tier system:
+///   Tier 1 (UI Chrome): Obsidian/Mist canvas, Card surface, Seafoam/Pine Teal, Ink.
+///   Tier 2 (Semantic Data): Sky/Cobalt (Pace/CTL), Coral (HR/ATL), Amber (Warn/Heat),
+///   Teal/Emerald (Good/Easy), Steel (Elevation).
 class Brand {
-  /// #BDD9BF — sage. Fills, zones, marks on dark.
-  static const prime = Color(0xFFBDD9BF);
+  // Core Coastal Pulse hues
+  static const tealDark = Color(0xFF3EC9A7);  // Seafoam Teal (dark primary)
+  static const tealLight = Color(0xFF0B6E5B); // Deep Pine Teal (light primary)
+  static const coralDark = Color(0xFFFF7A59); // Warm Coral (dark kinetic)
+  static const coralLight = Color(0xFFD1492B);// Terracotta Coral (light kinetic)
+  static const goldDark = Color(0xFFF5B841);  // Warm Gold (dark warn/PR)
+  static const amberLight = Color(0xFFB45309);// Burnt Amber (light warn/PR)
+  static const skyDark = Color(0xFF5BA4F5);   // Sky Blue (dark pace/CTL)
+  static const cobaltLight = Color(0xFF2563EB);// Cobalt Blue (light pace/CTL)
+  static const redDark = Color(0xFFF06A6A);   // Soft Red (dark danger)
+  static const redLight = Color(0xFFDC2626);  // Crimson (light danger)
 
-  /// #2E4052 — slate. Ink, canvas, CTA.
-  static const second = Color(0xFF2E4052);
+  // Legacy aliases kept for existing widget references
+  static const primary = tealLight;
+  static const secondary = tealDark;
+  static const highlight = goldDark;
+  static const lifted = tealDark;
 
-  /// #FFC857 — amber. Warnings, attention, race emphasis.
-  static const third = Color(0xFFFFC857);
+  static const canvasLight = Color(0xFFF4F7F8);
+  static const cardLight = Color(0xFFFFFFFF);
+  static const fillLight = Color(0xFFEBF0F3);
 
-  /// #FFFFFF — highlight. Text/marks on dark, cards on light.
-  static const white = Color(0xFFFFFFFF);
+  static const canvasDark = Color(0xFF0B1016);
+  static const cardDark = Color(0xFF141C24);
+  static const fillDark = Color(0xFF1E2936);
 
-  // Legacy aliases so existing widgets keep compiling against the 4-colour set.
-  static const primary = second;
-  static const secondary = prime;
-  static const highlight = third;
-  static const lifted = prime;
+  static const inkLight = Color(0xFF111A24);
+  static const ink2Light = Color(0xFF4B5E70);
+  static const ink3Light = Color(0xFF7A8C9E);
 
-  static const canvasLight = Color(0xFFF5F8F5);
-  static const cardLight = white;
-  static const fillLight = Color(0xFFE8F0E9);
+  static const inkDark = Color(0xFFF1F5F9);
+  static const ink2Dark = Color(0xFF9FB0C2);
+  static const ink3Dark = Color(0xFF6B7E91);
 
-  static const canvasDark = second;
-  static const cardDark = Color(0xFF384C60);
-  static const fillDark = Color(0xFF42586D);
+  // Biometric + zone tones
+  static const sleepDeep = Color(0xFF3A7CA5);
+  static const sleepLight = tealDark;
+  static const sleepRem = Color(0xFF7C8CE0);
+  static const awake = goldDark;
 
-  static const inkLight = second;
-  static const ink2Light = Color(0xFF4A5D70);
-  static const ink3Light = Color(0xFF7C8B99);
+  static const z1 = tealDark;
+  static const z2 = skyDark;
+  static const z3 = Color(0xFF7C8CE0);
+  static const z4 = goldDark;
+  static const z5 = coralDark;
 
-  static const inkDark = white;
-  static const ink2Dark = Color(0xFFD5E2D8);
-  static const ink3Dark = Color(0xFFA9BCC4);
-
-  // Biometric + zone tones, derived from prime → second → third.
-  static const sleepDeep = Color(0xFF5A7A93);
-  static const sleepLight = prime;
-  static const sleepRem = Color(0xFF8FB3C4);
-  static const awake = third;
-
-  static const z1 = prime;
-  static const z2 = Color(0xFF9CC4A7);
-  static const z3 = Color(0xFF6E8CA0);
-  static const z4 = Color(0xFFFFD98A);
-  static const z5 = third;
-
-  static const goodLight = Color(0xFF4E8C63);
-  static const goodDark = prime;
-  static const caution = third;
+  static const goodLight = tealLight;
+  static const goodDark = tealDark;
+  static const caution = goldDark;
 
   static const zoneTones = <Color>[z1, z2, z3, z4, z5];
 }
 
-/// Semantic surface + ink tokens for one brightness. Attached to [ThemeData]
-/// as a [ThemeExtension] so widgets read meaning, never raw hex.
+/// Semantic surface + ink + chart tokens for one brightness.
 @immutable
 class AppPalette extends ThemeExtension<AppPalette> {
   final Brightness brightness;
@@ -69,15 +69,19 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color textPrimary;
   final Color textSecondary;
   final Color textMuted;
-
-  /// Controls, links, selected icons. Lifted on dark, cobalt on light.
   final Color accent;
-
-  /// Filled calls to action. Cobalt in both modes.
   final Color cta;
   final Color onCta;
   final Color highlight;
   final Color good;
+
+  // Tier-2 semantic chart & risk tokens
+  final Color chartPace;
+  final Color chartHr;
+  final Color chartWarn;
+  final Color chartGood;
+  final Color chartElev;
+  final Color danger;
 
   const AppPalette({
     required this.brightness,
@@ -93,6 +97,12 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.onCta,
     required this.highlight,
     required this.good,
+    required this.chartPace,
+    required this.chartHr,
+    required this.chartWarn,
+    required this.chartGood,
+    required this.chartElev,
+    required this.danger,
   });
 
   bool get isDark => brightness == Brightness.dark;
@@ -101,32 +111,44 @@ class AppPalette extends ThemeExtension<AppPalette> {
     brightness: Brightness.light,
     canvas: Brand.canvasLight,
     card: Brand.cardLight,
-    cardBorder: Color(0x1F2E4052), // slate @ 12%
+    cardBorder: Color(0x14102030), // #102030 @ 8%
     fill: Brand.fillLight,
     textPrimary: Brand.inkLight,
     textSecondary: Brand.ink2Light,
     textMuted: Brand.ink3Light,
-    accent: Brand.second,
-    cta: Brand.second,
-    onCta: Brand.white,
-    highlight: Brand.third,
+    accent: Brand.tealLight,
+    cta: Brand.tealLight,
+    onCta: Color(0xFFFFFFFF),
+    highlight: Brand.amberLight,
     good: Brand.goodLight,
+    chartPace: Brand.cobaltLight,
+    chartHr: Brand.coralLight,
+    chartWarn: Brand.amberLight,
+    chartGood: Brand.tealLight,
+    chartElev: Color(0xFF94A3B8),
+    danger: Brand.redLight,
   );
 
   static const dark = AppPalette(
     brightness: Brightness.dark,
     canvas: Brand.canvasDark,
     card: Brand.cardDark,
-    cardBorder: Color(0x33BDD9BF), // prime @ 20%
+    cardBorder: Color(0x12FFFFFF), // #FFFFFF @ 7%
     fill: Brand.fillDark,
     textPrimary: Brand.inkDark,
     textSecondary: Brand.ink2Dark,
     textMuted: Brand.ink3Dark,
-    accent: Brand.prime,
-    cta: Brand.prime,
-    onCta: Brand.second,
-    highlight: Brand.third,
-    good: Brand.prime,
+    accent: Brand.tealDark,
+    cta: Brand.tealDark,
+    onCta: Color(0xFF071F19),
+    highlight: Brand.goldDark,
+    good: Brand.goodDark,
+    chartPace: Brand.skyDark,
+    chartHr: Brand.coralDark,
+    chartWarn: Brand.goldDark,
+    chartGood: Brand.tealDark,
+    chartElev: Color(0xFF64788A),
+    danger: Brand.redDark,
   );
 
   static AppPalette of(BuildContext context) =>
@@ -147,6 +169,12 @@ class AppPalette extends ThemeExtension<AppPalette> {
     Color? onCta,
     Color? highlight,
     Color? good,
+    Color? chartPace,
+    Color? chartHr,
+    Color? chartWarn,
+    Color? chartGood,
+    Color? chartElev,
+    Color? danger,
   }) {
     return AppPalette(
       brightness: brightness,
@@ -162,6 +190,12 @@ class AppPalette extends ThemeExtension<AppPalette> {
       onCta: onCta ?? this.onCta,
       highlight: highlight ?? this.highlight,
       good: good ?? this.good,
+      chartPace: chartPace ?? this.chartPace,
+      chartHr: chartHr ?? this.chartHr,
+      chartWarn: chartWarn ?? this.chartWarn,
+      chartGood: chartGood ?? this.chartGood,
+      chartElev: chartElev ?? this.chartElev,
+      danger: danger ?? this.danger,
     );
   }
 
@@ -182,6 +216,12 @@ class AppPalette extends ThemeExtension<AppPalette> {
       onCta: Color.lerp(onCta, other.onCta, t)!,
       highlight: Color.lerp(highlight, other.highlight, t)!,
       good: Color.lerp(good, other.good, t)!,
+      chartPace: Color.lerp(chartPace, other.chartPace, t)!,
+      chartHr: Color.lerp(chartHr, other.chartHr, t)!,
+      chartWarn: Color.lerp(chartWarn, other.chartWarn, t)!,
+      chartGood: Color.lerp(chartGood, other.chartGood, t)!,
+      chartElev: Color.lerp(chartElev, other.chartElev, t)!,
+      danger: Color.lerp(danger, other.danger, t)!,
     );
   }
 }

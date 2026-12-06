@@ -427,7 +427,7 @@ void main() {
       ),
     );
     await t.pump(const Duration(milliseconds: 400));
-    await t.tap(find.text('Customize'));
+    await t.tap(find.text('Edit'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
     expect(find.text('Customize dashboard'), findsOneWidget);

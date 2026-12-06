@@ -15,9 +15,8 @@ class DashboardCardSpec {
 
 const dashboardCards = <DashboardCardSpec>[
   DashboardCardSpec('readiness', 'Readiness', Icons.favorite_outline),
-  DashboardCardSpec('steps', "Today's steps", Icons.directions_walk,
-      wide: true),
-  DashboardCardSpec('sleep', 'Sleep', Icons.bedtime_outlined, wide: true),
+  DashboardCardSpec('steps', "Today's steps", Icons.directions_walk),
+  DashboardCardSpec('sleep', 'Sleep', Icons.bedtime_outlined),
   DashboardCardSpec('vo2', 'VO2 max & form', Icons.monitor_heart_outlined),
   DashboardCardSpec('races', 'Race predictions', Icons.timer_outlined),
   DashboardCardSpec('event', 'Next event', Icons.flag_outlined),
@@ -42,7 +41,7 @@ class DashboardPrefs extends ChangeNotifier {
 
   List<String> _order = [for (final c in dashboardCards) c.id];
   Set<String> _hidden = <String>{};
-  bool _bento = false;
+  bool _bento = true;
   bool _loaded = false;
 
   List<String> get order => List.unmodifiable(_order);
@@ -75,7 +74,7 @@ class DashboardPrefs extends ChangeNotifier {
         if (!kept.contains(c.id)) c.id,
     ];
     _hidden = (prefs.getStringList(_kHidden) ?? const []).toSet();
-    _bento = prefs.getBool(_kBento) ?? false;
+    _bento = prefs.getBool(_kBento) ?? true;
     _loaded = true;
     notifyListeners();
   }

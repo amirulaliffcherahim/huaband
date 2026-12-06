@@ -127,6 +127,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
     return RefreshIndicator(
       color: p.accent,
       onRefresh: () async {
+        HapticFeedback.mediumImpact();
         if (connected) {
           await c.loadWorkouts();
         } else {
@@ -196,9 +197,9 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                           _ => 'Green',
                         },
                         color: switch (c.riskSnapshot!.riskLevel) {
-                          'red' => p.highlight,
-                          'amber' => p.accent,
-                          _ => p.good,
+                          'red' => p.danger,
+                          'amber' => p.chartWarn,
+                          _ => p.chartGood,
                         },
                       ),
                       if (c.riskSnapshot!.taperStatus != null) ...[
@@ -237,7 +238,11 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                                   ? Icons.error_outline_rounded
                                   : Icons.warning_amber_rounded,
                               size: 16,
-                              color: f.grade == 'red' ? p.highlight : p.accent,
+                              color: f.grade == 'red'
+                                  ? p.danger
+                                  : f.grade == 'amber'
+                                      ? p.chartWarn
+                                      : p.chartGood,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
@@ -673,22 +678,9 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               subtitle: st.athlete != null
                   ? '${st.athlete!.name} · ${st.totalActivities} activities'
                   : '${st.totalActivities} activities',
-              trailing: ZenActionPill(
-                icon: Icons.sync_rounded,
-                label: c.stravaSyncing ? 'Syncing…' : 'Sync Strava',
-                onPressed: c.stravaSyncing
-                    ? () {}
-                    : () async {
-                        final ok = await c.syncStrava();
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(ok
-                                ? 'Strava history updated'
-                                : 'Strava sync failed'),
-                          ),
-                        );
-                      },
+              trailing: ZenBadge(
+                'Archive: ${st.allRunCount} runs',
+                color: p.textMuted,
               ),
             ),
             ZenCard(
@@ -959,14 +951,14 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
-                          color: p.highlight
-                              .withValues(alpha: p.isDark ? 0.20 : 0.12),
+                          color: p.chartPace
+                              .withValues(alpha: p.isDark ? 0.16 : 0.10),
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Icon(
                           _stravaIcon(a.sportType),
                           size: 20,
-                          color: p.highlight,
+                          color: p.chartPace,
                         ),
                       ),
                       const SizedBox(width: 14),
@@ -978,21 +970,23 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    a.name,
+                                    '${_km(a.distanceM.round())}'
+                                    '${_stravaPace(a) == '—' ? '' : ' · ${_stravaPace(a)}'}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: AppType.rowTitle(p.textPrimary),
                                   ),
                                 ),
                                 const SizedBox(width: 6),
-                                ZenBadge('Strava', color: p.highlight),
+                                Icon(Icons.check_circle_outline_rounded,
+                                    size: 13, color: p.chartGood),
                               ],
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              '${_km(a.distanceM.round())}'
-                              '${_stravaPace(a) == '—' ? '' : ' · ${_stravaPace(a)}'}'
-                              '${a.startEpochSec > 0 ? ' · ${_dateLabel(a.startEpochSec)}' : ''}',
+                              '${a.startEpochSec > 0 ? '${_dateLabel(a.startEpochSec)} · ' : ''}${a.name}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: AppType.caption(p.textMuted, size: 11.5),
                             ),
                           ],
@@ -1093,11 +1087,20 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  ZenStat(_km(a.distanceM.round()), 'distance'),
-                  const SizedBox(width: 18),
-                  ZenStat(_dur(Duration(seconds: a.movingSec)), 'moving'),
-                  const SizedBox(width: 18),
-                  ZenStat(_stravaPace(a), 'pace'),
+                  Expanded(
+                      child: ZenStat(_km(a.distanceM.round()), 'distance')),
+                  Expanded(
+                      child:
+                          ZenStat(_dur(Duration(seconds: a.movingSec)), 'moving')),
+                  Expanded(child: ZenStat(_stravaPace(a), 'pace')),
+                  Expanded(
+                    child: ZenStat(
+                      sci?.avgGapSecPerKm != null
+                          ? _fmtPaceSec(sci!.avgGapSecPerKm)
+                          : '—',
+                      'GAP',
+                    ),
+                  ),
                 ],
               ),
               if (sci != null && sci.trackPoints.length >= 2) ...[
@@ -1110,48 +1113,93 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               ],
               if (sci != null) ...[
                 const SizedBox(height: 14),
-                Wrap(
-                  spacing: 14,
-                  runSpacing: 8,
-                  children: [
-                    if (sci.avgGapSecPerKm != null)
-                      ZenStat(_fmtPaceSec(sci.avgGapSecPerKm), 'GAP'),
-                    if (sci.efGap != null)
-                      ZenStat(sci.efGap!.toStringAsFixed(2), 'EF'),
-                    if (sci.decouplingPct != null)
-                      ZenStat(
-                        '${sci.decouplingPct!.toStringAsFixed(1)}%',
-                        'decoupling (${sci.decouplingRating ?? ''})',
+                Builder(builder: (_) {
+                  final hasHr = a.avgHr != null ||
+                      sci.scrubPoints.any((pt) => pt.hrBpm != null);
+                  final trimpText =
+                      (hasHr && sci.trimp != null && sci.trimp! > 0)
+                          ? sci.trimp!.toStringAsFixed(0)
+                          : '—';
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: ZenStat(
+                          a.elevationGainM > 0
+                              ? '${a.elevationGainM.round()} m'
+                              : '—',
+                          'elev gain',
+                        ),
                       ),
-                    if (sci.trimp != null)
-                      ZenStat(sci.trimp!.toStringAsFixed(0), 'TRIMP'),
-                    if (sci.cadenceLockPct > 0)
-                      ZenStat('${sci.cadenceLockPct.toStringAsFixed(0)}%',
-                          'cad-lock'),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                      Expanded(child: ZenStat(trimpText, 'TRIMP')),
+                      Expanded(
+                        child: ZenStat(
+                          sci.efGap != null
+                              ? sci.efGap!.toStringAsFixed(2)
+                              : '—',
+                          'EF',
+                        ),
+                      ),
+                      Expanded(
+                        child: ZenStat(
+                          sci.decouplingPct != null
+                              ? '${sci.decouplingPct!.toStringAsFixed(1)}%'
+                              : '—',
+                          'decoupling',
+                        ),
+                      ),
+                    ],
+                  );
+                }),
+                if (sci.cadenceLockPct > 0) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Cadence-lock suspect: ${sci.cadenceLockPct.toStringAsFixed(0)}%',
+                    style: AppType.caption(p.chartWarn, size: 11.5),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Row(
                   children: [
-                    ZenActionPill(
-                      icon: Icons.edit_note_rounded,
-                      label: sci.annotation != null
-                          ? 'Edit RPE / shoe / fueling'
-                          : 'Log RPE, shoe & fueling',
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        _openAnnotationDrawer(sci.canonicalId, sci.annotation);
-                      },
+                    Expanded(
+                      child: SizedBox(
+                        height: 48,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: p.accent,
+                            side: BorderSide(color: p.accent, width: 1.4),
+                            shape: const StadiumBorder(),
+                          ),
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _openAnnotationDrawer(
+                                sci.canonicalId, sci.annotation);
+                          },
+                          icon: const Icon(Icons.edit_note_rounded, size: 18),
+                          label: Text(
+                            sci.annotation != null
+                                ? 'Edit RPE & shoe'
+                                : 'Log RPE, shoe & fueling',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
                     ),
-                    ZenActionPill(
-                      icon: Icons.ios_share_rounded,
-                      label: 'Share sticker',
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        _openShareSticker(a, sci);
-                      },
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      height: 48,
+                      child: FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: p.fill,
+                          foregroundColor: p.textPrimary,
+                          shape: const StadiumBorder(),
+                        ),
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          _openShareSticker(a, sci);
+                        },
+                        icon: const Icon(Icons.ios_share_rounded, size: 17),
+                        label: const Text('Share'),
+                      ),
                     ),
                   ],
                 ),
@@ -1254,10 +1302,40 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
       context,
       title: 'Post-run log',
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
+        builder: (ctx, setLocal) => Theme(
+          data: Theme.of(ctx).copyWith(
+            sliderTheme: SliderTheme.of(ctx).copyWith(
+              activeTrackColor: p.accent,
+              inactiveTrackColor: p.fill,
+              thumbColor: p.accent,
+              overlayColor: p.accent.withValues(alpha: 0.18),
+              valueIndicatorColor: p.accent,
+              valueIndicatorTextStyle: TextStyle(
+                color: p.onCta,
+                fontWeight: FontWeight.w700,
+              ),
+              trackHeight: 4,
+            ),
+            chipTheme: ChipTheme.of(ctx).copyWith(
+              backgroundColor: p.fill,
+              selectedColor: p.accent.withValues(alpha: 0.18),
+              checkmarkColor: p.accent,
+              labelStyle: TextStyle(color: p.textSecondary, fontSize: 12.5),
+              secondaryLabelStyle: TextStyle(
+                color: p.accent,
+                fontWeight: FontWeight.w700,
+                fontSize: 12.5,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: p.cardBorder),
+              ),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
             Text('Category', style: AppType.label(p.textMuted, size: 11.5)),
             const SizedBox(height: 6),
             Wrap(
@@ -1330,7 +1408,12 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               max: 10,
               divisions: 9,
               label: '${rpe.round()}',
-              onChanged: (v) => setLocal(() => rpe = v),
+              onChanged: (v) {
+                if (v.round() != rpe.round()) {
+                  HapticFeedback.selectionClick();
+                }
+                setLocal(() => rpe = v);
+              },
             ),
             Row(
               children: [
@@ -1349,7 +1432,12 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               max: 5,
               divisions: 4,
               label: soreness == null ? 'not set' : '${soreness!.round()}',
-              onChanged: (v) => setLocal(() => soreness = v),
+              onChanged: (v) {
+                if (soreness == null || v.round() != soreness!.round()) {
+                  HapticFeedback.selectionClick();
+                }
+                setLocal(() => soreness = v);
+              },
             ),
             Wrap(
               spacing: 6,
@@ -1404,21 +1492,31 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               children: [
                 TextButton(
                   onPressed: () => Navigator.of(ctx).pop('cancel'),
-                  child: const Text('Cancel'),
+                  child: Text('Cancel',
+                      style: TextStyle(color: p.textSecondary)),
                 ),
                 const SizedBox(width: 6),
                 FilledButton.tonal(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: p.fill,
+                    foregroundColor: p.textPrimary,
+                  ),
                   onPressed: () => Navigator.of(ctx).pop('save'),
                   child: const Text('Save'),
                 ),
                 const SizedBox(width: 6),
                 FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: p.accent,
+                    foregroundColor: p.onCta,
+                  ),
                   onPressed: () => Navigator.of(ctx).pop('push'),
                   child: const Text('Save & Push'),
                 ),
               ],
             ),
           ],
+        ),
         ),
       ),
     );

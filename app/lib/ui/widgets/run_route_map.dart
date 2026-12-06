@@ -204,10 +204,12 @@ class _ZenRouteMapReplayState extends State<ZenRouteMapReplay>
                         maxZoom: 19,
                         tileBuilder: p.isDark
                             ? (ctx, widget, tile) => ColorFiltered(
+                                  // Inverted + ~35% desaturated dark OSM tint so street
+                                  // blues/purples recede behind the route polyline.
                                   colorFilter: const ColorFilter.matrix([
-                                    -0.85, 0, 0, 0, 235,
-                                    0, -0.85, 0, 0, 238,
-                                    0, 0, -0.80, 0, 245,
+                                    -0.61, -0.21, -0.02, 0, 224,
+                                    -0.06, -0.77, -0.02, 0, 228,
+                                    -0.06, -0.21, -0.58, 0, 234,
                                     0, 0, 0, 1, 0,
                                   ]),
                                   child: widget,

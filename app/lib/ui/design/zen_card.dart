@@ -897,7 +897,14 @@ class ZenActionPill extends StatelessWidget {
             children: [
               Icon(icon, size: 15, color: p.accent),
               const SizedBox(width: 5),
-              Text(label, style: AppType.label(p.accent, size: 12.5)),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.label(p.accent, size: 12.5),
+                ),
+              ),
             ],
           ),
         ),

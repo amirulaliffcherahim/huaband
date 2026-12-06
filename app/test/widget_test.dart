@@ -36,15 +36,14 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('HuaBand renders the five-tab shell', (tester) async {
+  testWidgets('HuaBand renders the four-tab shell', (tester) async {
     await _pumpApp(tester);
 
-    // Five tabs, Dashboard anchored in the center.
+    // Four tabs: Activity, Data, Dashboard, Settings (Connection via BandStatusPill).
     expect(find.text('Activity'), findsWidgets);
     expect(find.text('Data'), findsWidgets);
     expect(find.text('Dashboard'), findsWidgets);
     expect(find.text('Settings'), findsWidgets);
-    expect(find.text('Connection'), findsWidgets);
 
     // Flush the engine's font-change frame before teardown.
     await tester.pumpAndSettle();

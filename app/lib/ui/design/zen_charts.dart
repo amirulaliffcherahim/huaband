@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../data/health_api.dart';
 import 'app_colors.dart';
@@ -299,17 +300,17 @@ class ZenTidBar extends StatelessWidget {
                 if (f1 > 0)
                   Expanded(
                     flex: (f1 * 1000).round().clamp(1, 1000),
-                    child: Container(color: p.good),
+                    child: Container(color: p.chartGood),
                   ),
                 if (f2 > 0)
                   Expanded(
                     flex: (f2 * 1000).round().clamp(1, 1000),
-                    child: Container(color: p.highlight),
+                    child: Container(color: p.chartWarn),
                   ),
                 if (f3 > 0)
                   Expanded(
                     flex: (f3 * 1000).round().clamp(1, 1000),
-                    child: Container(color: Brand.zoneTones[4]),
+                    child: Container(color: p.chartHr),
                   ),
               ],
             ),
@@ -318,11 +319,11 @@ class ZenTidBar extends StatelessWidget {
         const SizedBox(height: 6),
         Row(
           children: [
-            _dot(p.good, 'Easy ${z1Pct.toStringAsFixed(0)}%', p.textMuted),
+            _dot(p.chartGood, 'Easy ${z1Pct.toStringAsFixed(0)}%', p.textMuted),
             const SizedBox(width: 12),
-            _dot(p.highlight, 'Mod ${z2Pct.toStringAsFixed(0)}%', p.textMuted),
+            _dot(p.chartWarn, 'Mod ${z2Pct.toStringAsFixed(0)}%', p.textMuted),
             const SizedBox(width: 12),
-            _dot(Brand.zoneTones[4], 'Hard ${z3Pct.toStringAsFixed(0)}%', p.textMuted),
+            _dot(p.chartHr, 'Hard ${z3Pct.toStringAsFixed(0)}%', p.textMuted),
           ],
         ),
       ],
@@ -378,7 +379,10 @@ class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
     if (widget.points.isEmpty || width <= 0) return;
     final frac = (local.dx / width).clamp(0.0, 1.0);
     final idx = (frac * (widget.points.length - 1)).round();
-    if (idx != _activeIdx.value) _activeIdx.value = idx;
+    if (idx != _activeIdx.value) {
+      HapticFeedback.selectionClick();
+      _activeIdx.value = idx;
+    }
   }
 
   @override
@@ -394,16 +398,21 @@ class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
       );
     }
 
+    final hasHr = widget.points
+        .any((pt) => pt.hrBpm != null && pt.hrBpm! > 40 && pt.hrBpm! < 220);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            _legendDot(p.accent, 'GAP'),
+            _legendDot(p.chartPace, 'GAP'),
+            if (hasHr) ...[
+              const SizedBox(width: 10),
+              _legendDot(p.chartHr, 'HR'),
+            ],
             const SizedBox(width: 10),
-            _legendDot(Brand.zoneTones[4], 'HR'),
-            const SizedBox(width: 10),
-            _legendDot(p.textMuted.withValues(alpha: 0.45), 'Elev'),
+            _legendDot(p.chartElev.withValues(alpha: 0.65), 'Elev'),
             const Spacer(),
             ValueListenableBuilder<int?>(
               valueListenable: _activeIdx,
@@ -443,11 +452,11 @@ class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
                       painter: _RunScrubPainter(
                         points: widget.points,
                         activeIdx: null,
-                        gapColor: p.accent,
-                        hrColor: Brand.zoneTones[4],
+                        gapColor: p.chartPace,
+                        hrColor: p.chartHr,
                         elevColor:
-                            p.textMuted.withValues(alpha: p.isDark ? 0.16 : 0.14),
-                        suspectColor: p.highlight.withValues(alpha: 0.22),
+                            p.chartElev.withValues(alpha: p.isDark ? 0.22 : 0.18),
+                        suspectColor: p.chartWarn.withValues(alpha: 0.22),
                         gridColor: p.textMuted.withValues(alpha: 0.14),
                         cursorColor: p.textPrimary.withValues(alpha: 0.5),
                       ),
@@ -549,12 +558,26 @@ class _RunScrubPainter extends CustomPainter {
       canvas.drawPath(path, Paint()..color = elevColor);
     }
 
-    // 3. GAP pace line (faster = higher on chart -> invert sec/km)
-    final gaps = points
-        .map((p) => p.gapSecPerKm)
-        .whereType<double>()
-        .where((v) => v > 150 && v < 900)
-        .toList();
+    // 3. GAP pace line (faster = higher on chart -> invert sec/km),
+    // clamped to [3'00"/km, 12'00"/km] with 3-point moving average for clean display
+    final rawGap = <double?>[
+      for (final pt in points)
+        (pt.gapSecPerKm != null && pt.gapSecPerKm! > 120)
+            ? pt.gapSecPerKm!.clamp(180.0, 720.0)
+            : null,
+    ];
+    final smoothGap = <double?>[
+      for (var i = 0; i < n; i++)
+        () {
+          final vals = <double>[];
+          for (var j = math.max(0, i - 1); j <= math.min(n - 1, i + 1); j++) {
+            if (rawGap[j] != null) vals.add(rawGap[j]!);
+          }
+          if (vals.isEmpty) return null;
+          return vals.reduce((a, b) => a + b) / vals.length;
+        }(),
+    ];
+    final gaps = smoothGap.whereType<double>().toList();
     if (gaps.length >= 2) {
       final minG = gaps.reduce(math.min);
       final maxG = gaps.reduce(math.max);
@@ -562,8 +585,8 @@ class _RunScrubPainter extends CustomPainter {
       final path = Path();
       var started = false;
       for (var i = 0; i < n; i++) {
-        final g = points[i].gapSecPerKm;
-        if (g == null || g <= 150 || g >= 900) continue;
+        final g = smoothGap[i];
+        if (g == null) continue;
         final y = 8 + ((g - minG) / spanG) * (h - 20);
         if (!started) {
           path.moveTo(xOf(i), y);
@@ -660,7 +683,10 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
   void _scrub(Offset pos, double w) {
     if (widget.series.isEmpty || w <= 0) return;
     final i = ((pos.dx / w).clamp(0.0, 1.0) * (widget.series.length - 1)).round();
-    if (i != _activeIdx.value) _activeIdx.value = i;
+    if (i != _activeIdx.value) {
+      HapticFeedback.selectionClick();
+      _activeIdx.value = i;
+    }
   }
 
   @override
@@ -681,11 +707,11 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
       children: [
         Row(
           children: [
-            _dot(p.accent, 'CTL'),
+            _dot(p.chartPace, 'CTL'),
             const SizedBox(width: 10),
-            _dot(Brand.zoneTones[4], 'ATL'),
+            _dot(p.chartHr, 'ATL'),
             const SizedBox(width: 10),
-            _dot(p.good, 'TSB'),
+            _dot(p.chartGood, 'TSB'),
             const Spacer(),
             ValueListenableBuilder<int?>(
               valueListenable: _activeIdx,
@@ -726,10 +752,10 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
                       painter: _PmcPainter(
                         series: widget.series,
                         activeIdx: null,
-                        ctlColor: p.accent,
-                        atlColor: Brand.zoneTones[4],
-                        freshColor: p.good.withValues(alpha: 0.22),
-                        fatigueColor: p.highlight.withValues(alpha: 0.22),
+                        ctlColor: p.chartPace,
+                        atlColor: p.chartHr,
+                        freshColor: p.chartGood.withValues(alpha: 0.22),
+                        fatigueColor: p.chartWarn.withValues(alpha: 0.22),
                         gridColor: p.textMuted.withValues(alpha: 0.14),
                         cursorColor: p.textPrimary.withValues(alpha: 0.5),
                       ),
@@ -1136,6 +1162,7 @@ class ZenScrollableBarChart extends StatelessWidget {
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               reverse: true, // opens at the newest bar, scrolls smoothly left
+              padding: const EdgeInsets.only(left: 12),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [

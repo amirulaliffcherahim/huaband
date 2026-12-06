@@ -161,7 +161,29 @@ class _HomeShellState extends State<HomeShell> {
       animation: _controller,
       builder: (context, _) {
         final p = context.palette;
-        void openConnection() => _select(4);
+        void openConnection() {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => Scaffold(
+                backgroundColor: p.canvas,
+                appBar: AppBar(
+                  backgroundColor: p.canvas,
+                  surfaceTintColor: Colors.transparent,
+                  elevation: 0,
+                  title: const Text('Band & Connection'),
+                ),
+                body: SafeArea(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 820),
+                      child: ConnectionScreen(controller: _controller),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
 
         final screens = <Widget>[
           WorkoutsScreen(
@@ -175,12 +197,12 @@ class _HomeShellState extends State<HomeShell> {
           CustomDashboardScreen(
             controller: _controller,
             onOpenTab: _select,
+            onOpenConnection: openConnection,
           ),
           SettingsScreen(
             controller: _controller,
             onOpenConnection: openConnection,
           ),
-          ConnectionScreen(controller: _controller),
         ];
         final index = _tabIndex.clamp(0, screens.length - 1);
         final media = MediaQuery.of(context);
@@ -234,11 +256,6 @@ class _HomeShellState extends State<HomeShell> {
                           label: 'Settings',
                           icon: Icons.tune_outlined,
                           activeIcon: Icons.tune,
-                        ),
-                        (
-                          label: 'Connection',
-                          icon: Icons.bluetooth_outlined,
-                          activeIcon: Icons.bluetooth_connected,
                         ),
                       ],
                     ),

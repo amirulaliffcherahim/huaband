@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app_colors.dart';
 import 'app_typography.dart';
@@ -42,9 +43,12 @@ class ZenSegmentedControl<T> extends StatelessWidget {
               child: Container(
                 height: 32,
                 decoration: BoxDecoration(
-                  color: p.card,
+                  color: p.isDark ? const Color(0xFF283647) : p.card,
                   borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: p.cardBorder),
+                  border: Border.all(
+                      color: p.isDark
+                          ? const Color(0x24FFFFFF)
+                          : p.cardBorder),
                   boxShadow: p.isDark
                       ? null
                       : const [
@@ -64,7 +68,12 @@ class ZenSegmentedControl<T> extends StatelessWidget {
                 Expanded(
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    onTap: () => onChanged(s.value),
+                    onTap: () {
+                      if (s.value != selected) {
+                        HapticFeedback.selectionClick();
+                      }
+                      onChanged(s.value);
+                    },
                     child: Center(
                       child: AnimatedDefaultTextStyle(
                         duration: const Duration(milliseconds: 180),

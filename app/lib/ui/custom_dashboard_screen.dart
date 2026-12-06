@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:huawei_protocol/huawei_protocol.dart';
 
 import '../data/band_controller.dart';
@@ -8,6 +9,7 @@ import 'design/app_typography.dart';
 import 'design/zen_card.dart';
 import 'health_metrics.dart';
 import 'metric_detail_screen.dart';
+import 'widgets/band_status_pill.dart';
 import 'widgets/dashboard_customizer.dart';
 
 /// The focal home tab: a calm, user-ordered summary. Every card is a doorway
@@ -15,11 +17,13 @@ import 'widgets/dashboard_customizer.dart';
 class CustomDashboardScreen extends StatelessWidget {
   final BandController controller;
   final ValueChanged<int>? onOpenTab;
+  final VoidCallback? onOpenConnection;
 
   const CustomDashboardScreen({
     super.key,
     required this.controller,
     this.onOpenTab,
+    this.onOpenConnection,
   });
 
   @override
@@ -29,52 +33,111 @@ class CustomDashboardScreen extends StatelessWidget {
       animation: DashboardPrefs.instance,
       builder: (context, _) {
         final prefs = DashboardPrefs.instance;
-        final cards = prefs.visibleCards;
+        final rawCards = prefs.visibleCards;
+        final eventsEmpty =
+            (controller.healthAnalytics?.events ?? const []).isEmpty;
+        final plansEmpty = controller.savedRunPlans.isEmpty;
+        final collapseEmptyPlanAndEvent = eventsEmpty && plansEmpty;
+        final cards = collapseEmptyPlanAndEvent
+            ? [
+                for (final c in rawCards)
+                  if (c.id != 'event' && c.id != 'runplan') c,
+              ]
+            : rawCards;
 
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
-          children: [
-            ZenHeader(
-              'Dashboard',
-              subtitle: 'Your morning glance',
-              actions: [
-                ZenActionPill(
-                  icon: Icons.tune_rounded,
-                  label: 'Customize',
-                  onPressed: () => showDashboardCustomizer(context),
-                ),
-              ],
-            ),
-            if (cards.isEmpty)
-              ZenEmpty(
-                icon: Icons.dashboard_customize_outlined,
-                title: 'Nothing on your dashboard',
-                message: 'Pick the cards that matter and hide the rest.',
-              )
-            else if (prefs.bento)
-              _Bento(cards: cards, controller: controller, onOpenTab: onOpenTab)
-            else
-              for (final spec in cards)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _Card(
-                    spec: spec,
+        return RefreshIndicator(
+          color: p.accent,
+          onRefresh: () async {
+            HapticFeedback.mediumImpact();
+            await controller.syncNow();
+          },
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
+            children: [
+              ZenHeader(
+                'Dashboard',
+                subtitle: 'Your morning glance',
+                actions: [
+                  BandStatusPill(
                     controller: controller,
-                    onOpenTab: onOpenTab,
+                    onOpenConnection: onOpenConnection,
+                  ),
+                  ZenActionPill(
+                    icon: Icons.tune_rounded,
+                    label: 'Edit',
+                    onPressed: () => showDashboardCustomizer(context),
+                  ),
+                ],
+              ),
+              if (collapseEmptyPlanAndEvent) ...[
+                _EmptyGoalsBar(onOpenTab: onOpenTab),
+                const SizedBox(height: 12),
+              ],
+              if (cards.isEmpty)
+                ZenEmpty(
+                  icon: Icons.dashboard_customize_outlined,
+                  title: 'Nothing on your dashboard',
+                  message: 'Pick the cards that matter and hide the rest.',
+                )
+              else if (prefs.bento)
+                _Bento(
+                  cards: cards,
+                  controller: controller,
+                  onOpenTab: onOpenTab,
+                  onOpenConnection: onOpenConnection,
+                )
+              else
+                for (final spec in cards)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _Card(
+                      spec: spec,
+                      controller: controller,
+                      onOpenTab: onOpenTab,
+                      onOpenConnection: onOpenConnection,
+                    ),
+                  ),
+              if (cards.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Center(
+                  child: Text(
+                    '${cards.length} of ${dashboardCards.length} cards · edit with Customize',
+                    style: AppType.caption(p.textMuted, size: 11),
                   ),
                 ),
-            if (cards.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Center(
-                child: Text(
-                  '${cards.length} of ${dashboardCards.length} cards · edit with Customize',
-                  style: AppType.caption(p.textMuted, size: 11),
-                ),
-              ),
+              ],
             ],
-          ],
+          ),
         );
       },
+    );
+  }
+}
+
+class _EmptyGoalsBar extends StatelessWidget {
+  final ValueChanged<int>? onOpenTab;
+  const _EmptyGoalsBar({this.onOpenTab});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: ZenActionPill(
+            icon: Icons.flag_outlined,
+            label: '+ Add goal race',
+            onPressed: () => onOpenTab?.call(1),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: ZenActionPill(
+            icon: Icons.route_outlined,
+            label: '+ Plan run',
+            onPressed: () => onOpenTab?.call(0),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -83,11 +146,13 @@ class _Bento extends StatelessWidget {
   final List<DashboardCardSpec> cards;
   final BandController controller;
   final ValueChanged<int>? onOpenTab;
+  final VoidCallback? onOpenConnection;
 
   const _Bento({
     required this.cards,
     required this.controller,
     required this.onOpenTab,
+    this.onOpenConnection,
   });
 
   @override
@@ -106,6 +171,7 @@ class _Bento extends StatelessWidget {
                   spec: spec,
                   controller: controller,
                   onOpenTab: onOpenTab,
+                  onOpenConnection: onOpenConnection,
                   compact: !spec.wide,
                 ),
               ),
@@ -120,12 +186,14 @@ class _Card extends StatelessWidget {
   final DashboardCardSpec spec;
   final BandController controller;
   final ValueChanged<int>? onOpenTab;
+  final VoidCallback? onOpenConnection;
   final bool compact;
 
   const _Card({
     required this.spec,
     required this.controller,
     required this.onOpenTab,
+    this.onOpenConnection,
     this.compact = false,
   });
 
@@ -161,7 +229,7 @@ class _Card extends StatelessWidget {
           case 'workout':
             _go(0);
           case 'band':
-            _go(4);
+            onOpenConnection?.call();
           default:
             _go(1);
         }
@@ -211,10 +279,30 @@ class _Card extends StatelessWidget {
 
       case 'steps':
         final steps = todayActivity(controller);
+        if (compact) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: ZenHero(grouped(steps.steps), unit: 'steps', size: 24),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  ZenStat((steps.metres / 1000).toStringAsFixed(2), 'km'),
+                  const SizedBox(width: 12),
+                  ZenStat('${steps.kcal}', 'kcal'),
+                ],
+              ),
+            ],
+          );
+        }
         return Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            ZenHero(grouped(steps.steps), unit: 'steps', size: compact ? 26 : 32),
+            ZenHero(grouped(steps.steps), unit: 'steps', size: 32),
             const Spacer(),
             ZenStat((steps.metres / 1000).toStringAsFixed(2), 'km'),
             const SizedBox(width: 14),
@@ -230,13 +318,21 @@ class _Card extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                ZenHero(durationLabel(sleep.asleep), size: compact ? 26 : 32),
-                const Spacer(),
-                if (sleep.asleep > 0)
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: ZenHero(durationLabel(sleep.asleep),
+                        size: compact ? 24 : 32),
+                  ),
+                ),
+                if (sleep.asleep > 0) ...[
+                  const SizedBox(width: 6),
                   Text(
                     '${((sleep.deep / sleep.asleep) * 100).round()}% deep',
                     style: AppType.caption(p.textMuted, size: 11.5),
                   ),
+                ],
               ],
             ),
             const SizedBox(height: 12),
@@ -253,6 +349,24 @@ class _Card extends StatelessWidget {
         );
 
       case 'vo2':
+        final pmc = controller.pmcSnapshot;
+        if (pmc != null && pmc.vdotCurrent != null) {
+          final tsb = pmc.runTsb.round();
+          final form = tsb >= 5
+              ? 'Fresh'
+              : tsb >= -10
+                  ? 'Optimal'
+                  : 'Fatigued';
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ZenHero(pmc.vdotCurrent!.toStringAsFixed(1),
+                  unit: 'VDOT', size: big),
+              const SizedBox(height: 6),
+              _badge(context, '$form · CTL ${pmc.runCtl.round()} · TSB $tsb'),
+            ],
+          );
+        }
         final ph = analytics?.physiology ?? const {};
         final form = '${ph['formLabel'] ?? '—'}';
         return Column(
@@ -265,6 +379,17 @@ class _Card extends StatelessWidget {
         );
 
       case 'races':
+        final preds = controller.pmcSnapshot?.predictionsSec ?? const {};
+        if (preds.isNotEmpty) {
+          return Row(
+            children: [
+              Expanded(child: _mini(context, '5K', _fmtSec(preds['5k']))),
+              Expanded(child: _mini(context, '10K', _fmtSec(preds['10k']))),
+              Expanded(
+                  child: _mini(context, '21.1K', _fmtSec(preds['21.1k']))),
+            ],
+          );
+        }
         final pr = analytics?.predictions ?? const {};
         return Row(
           children: [
@@ -422,6 +547,15 @@ class _Card extends StatelessWidget {
         );
     }
     return null;
+  }
+
+  String _fmtSec(int? sec) {
+    if (sec == null || sec <= 0) return '—';
+    final d = Duration(seconds: sec);
+    final h = d.inHours;
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return h > 0 ? '$h:$m:$s' : '${d.inMinutes}:$s';
   }
 
   Widget _badge(BuildContext context, String text, {Color? tone}) {
