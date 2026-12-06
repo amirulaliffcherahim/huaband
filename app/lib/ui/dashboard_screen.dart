@@ -430,11 +430,15 @@ class _ReadinessBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final score = analytics.readinessScore;
-    final tone = analytics.readinessLabel.toLowerCase() == 'low' || score < 50
-        ? p.highlight
-        : score >= 75
-            ? p.good
-            : p.accent;
+    final hasData = score != null;
+    final s = score ?? 0;
+    final tone = !hasData
+        ? p.textMuted
+        : analytics.readinessLabel.toLowerCase() == 'low' || s < 50
+            ? p.highlight
+            : s >= 75
+                ? p.good
+                : p.accent;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -449,17 +453,23 @@ class _ReadinessBody extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 14),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            ZenHero('$score', size: 38),
-            const SizedBox(width: 6),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 5),
-              child: Text('of 100', style: AppType.caption(p.textMuted)),
-            ),
-          ],
-        ),
+        if (!hasData)
+          Text(
+            'Wear the band overnight to unlock readiness.',
+            style: AppType.body(p.textMuted, size: 13),
+          )
+        else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              ZenHero('$s', size: 38),
+              const SizedBox(width: 6),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 5),
+                child: Text('of 100', style: AppType.caption(p.textMuted)),
+              ),
+            ],
+          ),
         const SizedBox(height: 14),
         for (final c in analytics.components.take(4))
           _ImpactRow(name: c.name, detail: c.detail, impact: c.impact),

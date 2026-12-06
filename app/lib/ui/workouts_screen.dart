@@ -1460,8 +1460,9 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                             as RenderRepaintBoundary?;
                         if (boundary == null) return;
                         final img = await boundary.toImage(pixelRatio: 3.0);
-                        final bd = await img.toByteData(
+        final bd = await img.toByteData(
                             format: ui.ImageByteFormat.png);
+                        img.dispose();
                         if (bd == null) return;
                         final pngBytes = bd.buffer.asUint8List();
                         await _shareChannel.invokeMethod('shareImage', {

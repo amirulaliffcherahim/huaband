@@ -630,7 +630,7 @@ class HealthSummary {
 
 class HealthAnalytics {
   final int days;
-  final int readinessScore;
+  final int? readinessScore;
   final String readinessLabel;
   final List<({String name, int impact, String detail})> components;
   final Map<String, dynamic> baselines;
@@ -676,7 +676,7 @@ class HealthAnalytics {
         .toList();
     return HealthAnalytics(
       days: (m['days'] as num?)?.toInt() ?? 30,
-      readinessScore: (r['score'] as num?)?.toInt() ?? 75,
+      readinessScore: (r['score'] as num?)?.toInt(),
       readinessLabel: r['label']?.toString() ?? 'Ready',
       components: comps,
       baselines: (m['baselines'] as Map?)?.cast<String, dynamic>() ?? {},
