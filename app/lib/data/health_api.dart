@@ -364,11 +364,21 @@ class HealthApi {
     required String name,
     required String bgColor,
     required String accentColor,
+    int? readiness,
+    String? readinessLabel,
+    int? avgHr,
+    double? ctl,
+    double? tsb,
   }) async {
     final res = await _request('POST', _uri('/api/watchfaces/create'), body: {
       'name': name,
       'bgColor': bgColor,
       'accentColor': accentColor,
+      if (readiness != null) 'readiness': readiness,
+      if (readinessLabel != null) 'readinessLabel': readinessLabel,
+      if (avgHr != null) 'avgHr': avgHr,
+      if (ctl != null) 'ctl': ctl,
+      if (tsb != null) 'tsb': tsb,
     });
     final fn = res?['fileName']?.toString();
     if (fn == null || fn.isEmpty) return null;
@@ -463,6 +473,28 @@ class HealthApi {
   Future<bool> annotateWorkout(Map<String, dynamic> payload) async {
     final m = await _request('POST', _uri('/api/workouts/annotate'), body: payload);
     return m?['ok'] == true;
+  }
+
+  Future<Uint8List?> fetchWorkoutFitBytes(String canonicalId) async {
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await client.getUrl(
+          _uri('/api/workouts/fit/${Uri.encodeComponent(canonicalId)}'));
+      if (token.isNotEmpty) {
+        req.headers.set('authorization', 'Bearer $token');
+      }
+      final res = await req.close().timeout(timeout);
+      if (res.statusCode >= 300) return null;
+      final chunks = <int>[];
+      await for (final c in res) {
+        chunks.addAll(c);
+      }
+      return Uint8List.fromList(chunks);
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   Future<({bool ok, String message})> pushWorkoutToStrava(

@@ -1196,7 +1196,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     SizedBox(
                       height: 48,
                       child: FilledButton.tonalIcon(
@@ -1211,6 +1211,29 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                         },
                         icon: const Icon(Icons.ios_share_rounded, size: 17),
                         label: const Text('Share'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      height: 48,
+                      child: FilledButton.tonal(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: p.fill,
+                          foregroundColor: p.textPrimary,
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                        ),
+                        onPressed: () async {
+                          final ok = await c.exportWorkoutFit(sci.canonicalId);
+                          if (!ctx.mounted) return;
+                          if (!ok) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              const SnackBar(
+                                  content: Text('Could not export .fit file')),
+                            );
+                          }
+                        },
+                        child: const Text('.fit'),
                       ),
                     ),
                   ],

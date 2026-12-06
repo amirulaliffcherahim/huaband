@@ -13,6 +13,7 @@ import '../ble/hex_logger.dart';
 import '../ble/rfcomm_huawei_transport.dart';
 import 'datagovmy_weather.dart';
 import 'health_api.dart';
+import 'health_connect_sync.dart';
 import 'metmalaysia_weather.dart';
 import 'weather_api.dart';
 import 'week_cache.dart';
@@ -1787,10 +1788,23 @@ class BandController extends ChangeNotifier {
       logger.logInfo('Custom watchface requires hua-node server URL');
       return false;
     }
+    final hrVals = stepSamples
+        .map((s) => s.heartRate)
+        .whereType<int>()
+        .where((h) => h >= 35 && h <= 220)
+        .toList();
+    final avgHr = hrVals.isNotEmpty
+        ? (hrVals.reduce((a, b) => a + b) / hrVals.length).round()
+        : (healthAnalytics?.baselines['rhr_avg'] as num?)?.round();
     final bytes = await a.createAndFetchWatchface(
       name: name,
       bgColor: bgColor,
       accentColor: accentColor,
+      readiness: healthAnalytics?.readinessScore,
+      readinessLabel: healthAnalytics?.readinessLabel,
+      avgHr: avgHr,
+      ctl: pmcSnapshot?.runCtl,
+      tsb: pmcSnapshot?.runTsb,
     );
     if (bytes == null || bytes.isEmpty) return false;
     final safe = name.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
@@ -1901,6 +1915,26 @@ class BandController extends ChangeNotifier {
     return ok;
   }
 
+  Future<bool> exportWorkoutFit(String canonicalId) async {
+    final a = api;
+    if (a == null) return false;
+    final bytes = await a.fetchWorkoutFitBytes(canonicalId);
+    if (bytes == null || bytes.isEmpty) return false;
+    final safe = canonicalId.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    try {
+      await _methodChannel.invokeMethod('shareFile', {
+        'bytes': bytes,
+        'fileName': 'huaband-$safe.fit',
+        'mimeType': 'application/octet-stream',
+        'title': 'Export .fit (Strava / Health / Intervals)',
+      });
+      return true;
+    } catch (e) {
+      logger.logInfo('Export .fit failed: $e');
+      return false;
+    }
+  }
+
   Future<({bool ok, String message})> pushWorkoutToStrava(
       String canonicalId) async {
     final a = api;
@@ -1910,6 +1944,39 @@ class BandController extends ChangeNotifier {
 
   /// Layman wording (on) vs technical analytics terms (off).
   bool simpleMode = true;
+
+  final HealthConnectSync _systemHealth = HealthConnectSync();
+  bool systemHealthSync = false;
+  String? systemHealthStatus;
+
+  Future<void> setSystemHealthSync(bool enabled) async {
+    if (enabled) {
+      final ok = await _systemHealth.requestPermissions();
+      systemHealthSync = ok;
+      systemHealthStatus = ok
+          ? 'Connected (${Platform.isIOS ? 'Apple Health' : 'Health Connect'})'
+          : 'Permission not granted';
+      notifyListeners();
+      if (ok) await syncToSystemHealth();
+      return;
+    }
+    systemHealthSync = false;
+    systemHealthStatus = 'Off';
+    notifyListeners();
+  }
+
+  Future<String> syncToSystemHealth() async {
+    final res = await _systemHealth.syncNow(
+      totals: todayTotals,
+      samples: stepSamples,
+      sleepStages: decodedSleepStages,
+      workouts: workoutSummaries,
+    );
+    systemHealthStatus = res.message;
+    logger.logInfo('System Health: ${res.message}');
+    notifyListeners();
+    return res.message;
+  }
 
   String label(String technical, String layman) => simpleMode ? layman : technical;
 

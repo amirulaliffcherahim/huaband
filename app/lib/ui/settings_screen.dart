@@ -152,6 +152,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 iconColor: p.textSecondary,
                 onTap: () => _editBody(context),
               ),
+              Divider(height: 1, color: p.cardBorder),
+              ZenRow(
+                title: 'Health Connect / Apple Health',
+                subtitle: c.systemHealthStatus ??
+                    'Sync steps, HR, sleep & workouts to system health',
+                icon: Icons.health_and_safety_outlined,
+                iconColor: c.systemHealthSync ? p.good : p.textSecondary,
+                onTap: () => _run(() async {
+                  final msg = await c.syncToSystemHealth();
+                  _toast(msg);
+                }),
+                trailing: Switch(
+                  value: c.systemHealthSync,
+                  onChanged: (v) => c.setSystemHealthSync(v),
+                ),
+              ),
             ],
           ),
         ),
@@ -945,14 +961,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // ── Watchfaces ───────────────────────────────────────────────────────
 
   Future<void> _createCustomWatchface() async {
-    final nameCtrl = TextEditingController(text: 'HuaBand_Custom');
-    var bgHex = '#101820';
-    var accentHex = '#00BFA6';
+    final nameCtrl = TextEditingController(text: '2184079901_2.9.0');
+    var bgHex = '#0B1016';
+    var accentHex = '#3EC9A7';
     final presets = <({String label, String bg, String accent})>[
-      (label: 'Lagoon', bg: '#101820', accent: '#00BFA6'),
-      (label: 'Crimson', bg: '#160B10', accent: '#E91E63'),
-      (label: 'Cobalt', bg: '#0D1B2A', accent: '#4FC3F7'),
-      (label: 'Amber', bg: '#1A1408', accent: '#FFB300'),
+      (label: 'Coastal Pulse', bg: '#0B1016', accent: '#3EC9A7'),
+      (label: 'Coral', bg: '#0B1016', accent: '#FF7A59'),
+      (label: 'Sky', bg: '#0B1016', accent: '#5BA4F5'),
+      (label: 'Gold', bg: '#0B1016', accent: '#F5B841'),
     ];
     final go = await showBlurredDialog<bool>(
       context,
