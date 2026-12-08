@@ -2236,45 +2236,78 @@ class BandController extends ChangeNotifier {
     await loadWorkouts();
   }
 
-  /// Downloads the workout's GPS trajectory (`<id>_gps.bin` over `0x2C`,
-  /// falling back to `17/0A` blocks if needed) and parses it via
-  /// `parseHuaweiGps`.
+  /// Downloads the workout's GPS trajectory (`<id>_gps.bin` over `0x2C`) and
+  /// merges the band's per-second sample stream (`17/0A`) into it.
+  ///
+  /// The GPS blob only carries ts/lat/lon, so a track taken from it alone has no
+  /// heart rate, no cadence and no elevation: the run detail then has nothing to
+  /// plot. `17/0A` holds those fields per record (5 s interval), and is a
+  /// bitmap-selected tuple — not a second GPS blob, which is why parsing it with
+  /// `parseHuaweiGps` always returned null.
   Future<List<TrackPoint>> fetchWorkoutTrack(WorkoutRef ref) async {
     final cached = workoutTracks[ref.number];
     if (cached != null && cached.isNotEmpty) return cached;
     final d = _dispatcher;
     if (d == null) return const [];
 
+    List<TrackPoint> pts = const [];
     try {
       final gpsBytes = await FileDownloadClient(d, log: logger.logInfo).download(
         fileName: '${ref.number}_gps.bin',
         fileType: FileType2C.gps,
       );
       if (gpsBytes != null && gpsBytes.length > 0x20) {
-        final pts = parseHuaweiGps(gpsBytes);
+        pts = parseHuaweiGps(gpsBytes);
         if (pts.isNotEmpty) {
-          workoutTracks[ref.number] = pts;
           logger.logInfo('Track for workout ${ref.number}: '
               '${pts.length} points from 2C ${ref.number}_gps.bin');
-          final match =
-              workoutSummaries.where((w) => w.number == ref.number).toList();
-          if (match.isNotEmpty) {
-            await api?.uploadWorkouts(
-              pairedMac ?? 'unknown',
-              match,
-              tracks: workoutTracks,
-            );
-          }
-          notifyListeners();
-          return pts;
         }
       }
     } catch (e) {
       logger.logInfo('2C GPS download for ${ref.number} failed: $e');
     }
 
-    if (!ref.hasTrack) return const [];
-    for (var n = 1; n <= ref.dataCount; n++) {
+    final series = await _fetchWorkoutSeries(d, ref);
+    if (series.isNotEmpty) {
+      final withHr = series.where((s) => s.heartRate != null).length;
+      logger.logInfo('Sample stream for workout ${ref.number}: '
+          '${series.length} records, $withHr with HR');
+      if (pts.isNotEmpty) {
+        pts = enrichTrackWithSeries(pts, series,
+            intervalSec: series.length > 1
+                ? (series[1].timestampSec - series[0].timestampSec).abs()
+                : 5);
+      }
+    }
+
+    if (pts.isNotEmpty) {
+      workoutTracks[ref.number] = pts;
+      final hasHr = pts.any((p) => p.heartRate != null);
+      final match = workoutSummaries.where((w) => w.number == ref.number).toList();
+      if (match.isNotEmpty) {
+        await api?.uploadWorkouts(
+          pairedMac ?? 'unknown',
+          match,
+          tracks: workoutTracks,
+        );
+      }
+      logger.logInfo('Workout ${ref.number} track stored: '
+          '${pts.length} pts${hasHr ? ' with HR' : ' (no HR)'}');
+      notifyListeners();
+      return pts;
+    }
+
+    logger.logInfo('No decodable GPS track for workout ${ref.number}');
+    return const [];
+  }
+
+  /// Pulls every `17/0A` page for one workout until the band returns an empty
+  /// or malformed page.
+  Future<List<WorkoutSample>> _fetchWorkoutSeries(
+      PacketDispatcher d, WorkoutRef ref) async {
+    final samples = <WorkoutSample>[];
+    final pages = ref.dataCount <= 0 ? 1 : ref.dataCount;
+    for (var n = 1; n <= pages; n++) {
       try {
         final pkt = await d.sendAndWait(
           WorkoutService.id,
@@ -2282,23 +2315,15 @@ class BandController extends ChangeNotifier {
           WorkoutDataPacket.encodeRequest(d.params,
               workoutNumber: ref.number, dataNumber: n),
         );
-        final parsed = WorkoutDataPacket.parse(pkt.tlv!);
-        final raw = parsed.raw;
-        if (raw == null || raw.length < 100) continue;
-        final pts = parseHuaweiGps(raw);
-        if (pts.length > 1) {
-          workoutTracks[ref.number] = pts;
-          logger.logInfo('Track for workout ${ref.number}: '
-              '${pts.length} points from 17/0A block $n');
-          notifyListeners();
-          return pts;
-        }
+        final page = parseWorkoutSeries(pkt.tlv!);
+        if (page == null || page.samples.isEmpty) break;
+        samples.addAll(page.samples);
       } catch (e) {
         logger.logInfo('Workout ${ref.number} data $n failed: $e');
+        break;
       }
     }
-    logger.logInfo('No decodable GPS track for workout ${ref.number}');
-    return const [];
+    return samples;
   }
 
   /// Writes a GPX into the app documents dir and returns the path.

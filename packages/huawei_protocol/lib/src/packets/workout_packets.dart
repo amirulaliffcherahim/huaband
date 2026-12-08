@@ -241,9 +241,12 @@ class WorkoutSummary {
       elevationLoss: c.contains(0x1B) ? c.getInt(0x1B) : null,
       maxAltitude: c.contains(0x1C) ? c.getInt(0x1C) : null,
       minAltitude: c.contains(0x1D) ? c.getInt(0x1D) : null,
-      avgHeartRate: hr(0),
+      avgHeartRate: null,
+      // Tag 0x0C is a [min, max] pair, not [avg, max]. The band reports no
+      // average at all; it is derived from the per-second sample stream
+      // (17/0A) or the minute samples, server-side.
       maxHeartRate: hr(1),
-      minHeartRate: hr(2),
+      minHeartRate: hr(0),
     );
   }
 }
@@ -320,6 +323,10 @@ class TrackPoint {
   final double longitude;
   final double? altitude;
   final double? speed;
+  /// Per-point heart rate, when the 17/0A sample stream was merged in.
+  final int? heartRate;
+  /// Per-point cadence (spm), when the 17/0A sample stream was merged in.
+  final int? cadence;
 
   const TrackPoint({
     required this.timestampSec,
@@ -327,6 +334,8 @@ class TrackPoint {
     required this.longitude,
     this.altitude,
     this.speed,
+    this.heartRate,
+    this.cadence,
   });
 }
 
@@ -460,3 +469,203 @@ List<TrackPoint> parseHuaweiGps(Uint8List data) {
 double _f64(ByteData view, int offset) => view.getFloat64(offset, Endian.little);
 
 double _cos(double x) => math.cos(x);
+
+/// One record of the band's per-workout sample stream (`17/0A`).
+///
+/// This stream is NOT a GPS blob: each record is a fixed-width, bitmap-selected
+/// tuple starting at the header timestamp and spacing by `intervalSec`. It is
+/// the only place the band reports per-point heart rate and cadence, which is
+/// why a track stored without it had no HR line, no TRIMP and no zone split.
+class WorkoutSample {
+  final int timestampSec;
+  final int? heartRate;
+  final int? cadenceSpm;
+  final int? stepRate;
+  final int? calories;
+
+  const WorkoutSample({
+    required this.timestampSec,
+    this.heartRate,
+    this.cadenceSpm,
+    this.stepRate,
+    this.calories,
+  });
+}
+
+/// Header + records of one `17/0A` page.
+class WorkoutSeries {
+  final int workoutNumber;
+  final int dataNumber;
+  final int startTimestamp;
+  final int intervalSec;
+  final int bitmap;
+  final int innerBitmap;
+  final List<WorkoutSample> samples;
+
+  const WorkoutSeries({
+    required this.workoutNumber,
+    required this.dataNumber,
+    required this.startTimestamp,
+    required this.intervalSec,
+    required this.bitmap,
+    required this.innerBitmap,
+    required this.samples,
+  });
+
+  bool get isEmpty => samples.isEmpty;
+}
+
+/// Byte widths of the outer record fields, indexed by bitmap bit.
+/// `-1` marks the variable-length inner block (bit 6).
+const List<int> _outerFieldBytes = [1, 2, 1, 2, 2, 4, -1, 2, 2, 2];
+
+/// Byte widths of the inner record fields, indexed by inner-bitmap bit.
+const List<int> _innerFieldBytes = [
+  2, 2, 2, 1, 2, 1, 1, 1, 1, 2, 2, 1, 2, 2, 2, 2, 1, 1, 1, 2, 2, 1, 2
+];
+
+/// Parses one `17/0A` response page (`HuaweiWorkoutData`).
+///
+/// Layout (big-endian, per the official client):
+///   `81/02` workout number, `81/03` data number
+///   `81/04` 14-byte header — u16 number, u16 dataNumber, u32 timestamp,
+///           u8 interval, u16 count, u8 recordLength, u16 bitmap
+///   `81/05` records, `count × recordLength` bytes
+///   `81/08` inner block length, `81/09` inner bitmap
+///
+/// Returns null when the payload is an error frame or truncated.
+WorkoutSeries? parseWorkoutSeries(HuaweiTlv tlv) {
+  if (!tlv.contains(0x81)) return null;
+  final c = tlv.getObject(0x81);
+  if (!c.contains(0x04) || !c.contains(0x05)) return null;
+
+  final header = c.getBytes(0x04);
+  if (header.length < 14) return null;
+  final hv = ByteData.sublistView(header);
+  final workoutNumber = hv.getUint16(0, Endian.big);
+  final dataNumber = hv.getUint16(2, Endian.big);
+  final startTimestamp = hv.getUint32(4, Endian.big);
+  final intervalSec = hv.getUint8(8);
+  final count = hv.getUint16(9, Endian.big);
+  final recordLength = hv.getUint8(11);
+  final bitmap = hv.getUint16(12, Endian.big);
+
+  final data = c.getBytes(0x05);
+  if (count <= 0 || recordLength <= 0 || data.length < count * recordLength) {
+    return null;
+  }
+  final innerLength = c.contains(0x08) ? c.getAsInt(0x08) : 0;
+  final innerBitmap = c.contains(0x09) ? c.getAsInt(0x09) : 0;
+
+  final dv = ByteData.sublistView(data);
+  final samples = <WorkoutSample>[];
+  var off = 0;
+  for (var i = 0; i < count; i++) {
+    final recordStart = off;
+    int? hr;
+    int? cadence;
+    int? stepRate;
+    int? calories;
+
+    for (var bit = 0; bit < _outerFieldBytes.length; bit++) {
+      if ((bitmap & (1 << bit)) == 0) continue;
+      if (bit == 6) {
+        // Inner block: cadence/step length/ground contact and gait metrics.
+        var innerOff = off;
+        final innerEnd = innerLength > 0 ? off + innerLength : off;
+        for (var ib = 0; ib < _innerFieldBytes.length; ib++) {
+          if ((innerBitmap & (1 << ib)) == 0) continue;
+          final w = _innerFieldBytes[ib];
+          if (innerOff + w > data.length || innerOff + w > innerEnd) break;
+          if (ib == 0) cadence = dv.getUint16(innerOff, Endian.big);
+          innerOff += w;
+        }
+        off += innerLength;
+        continue;
+      }
+      final w = _outerFieldBytes[bit];
+      if (w <= 0 || off + w > data.length) break;
+      switch (bit) {
+        case 0:
+          hr = dv.getUint8(off);
+          break;
+        case 2:
+          stepRate = dv.getUint8(off);
+          break;
+        case 7:
+          calories = dv.getUint16(off, Endian.big);
+          break;
+      }
+      off += w;
+    }
+
+    samples.add(WorkoutSample(
+      timestampSec: startTimestamp + intervalSec * i,
+      heartRate: (hr != null && hr > 25 && hr < 250) ? hr : null,
+      cadenceSpm: (cadence != null && cadence > 0 && cadence < 300)
+          ? cadence
+          : null,
+      stepRate: (stepRate != null && stepRate > 0) ? stepRate : null,
+      calories: calories,
+    ));
+
+    // Trust the header record length over a partial bitmap walk.
+    off = recordStart + recordLength;
+    if (off > data.length) break;
+  }
+
+  return WorkoutSeries(
+    workoutNumber: workoutNumber,
+    dataNumber: dataNumber,
+    startTimestamp: startTimestamp,
+    intervalSec: intervalSec,
+    bitmap: bitmap,
+    innerBitmap: innerBitmap,
+    samples: samples,
+  );
+}
+
+/// Merges the `17/0A` heart-rate/cadence series into a 1 Hz GPS track.
+///
+/// A point only takes a value from a record within `intervalSec × 1.5`; wider
+/// gaps are left null rather than smeared across the run.
+List<TrackPoint> enrichTrackWithSeries(
+  List<TrackPoint> track,
+  List<WorkoutSample> samples, {
+  int intervalSec = 5,
+}) {
+  if (track.isEmpty || samples.isEmpty) return track;
+  final tolerance = (intervalSec <= 0 ? 5 : intervalSec) * 1.5;
+  final out = <TrackPoint>[];
+  var j = 0;
+  for (final p in track) {
+    while (j + 1 < samples.length && samples[j + 1].timestampSec <= p.timestampSec) {
+      j++;
+    }
+    WorkoutSample? best;
+    var bestDelta = double.infinity;
+    final lo = math.max(0, j - 1);
+    final hi = math.min(samples.length - 1, j + 1);
+    for (var k = lo; k <= hi; k++) {
+      final d = (samples[k].timestampSec - p.timestampSec).abs().toDouble();
+      if (d < bestDelta) {
+        bestDelta = d;
+        best = samples[k];
+      }
+    }
+    if (best == null || bestDelta > tolerance) {
+      out.add(p);
+      continue;
+    }
+    out.add(TrackPoint(
+      timestampSec: p.timestampSec,
+      latitude: p.latitude,
+      longitude: p.longitude,
+      altitude: p.altitude,
+      speed: p.speed,
+      heartRate: best.heartRate ?? p.heartRate,
+      cadence: best.cadenceSpm ?? p.cadence,
+    ));
+  }
+  return out;
+}

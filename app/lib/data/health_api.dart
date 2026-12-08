@@ -153,6 +153,8 @@ class HealthApi {
                   'lon': p.longitude,
                   if (p.altitude != null) 'alt': p.altitude,
                   if (p.speed != null) 'spd': p.speed,
+                  if (p.heartRate != null) 'hr': p.heartRate,
+                  if (p.cadence != null) 'cadence': p.cadence,
                 }
             ],
           }
@@ -232,6 +234,8 @@ class HealthApi {
                     longitude: (p['lon'] as num?)?.toDouble() ?? 0,
                     altitude: (p['alt'] as num?)?.toDouble(),
                     speed: (p['spd'] as num?)?.toDouble(),
+                    heartRate: (p['hr'] as num?)?.toInt(),
+                    cadence: (p['cadence'] as num?)?.toInt(),
                   ),
             ],
           ),
@@ -1193,6 +1197,8 @@ class RunDeepDive {
   final double? avgGhapSecPerKm;
   final double? elevGainM;
   final double? trimp;
+  final double? avgHrBpm;
+  final double? maxHrBpm;
   final double? efGap;
   final double? decouplingPct;
   final String? decouplingRating;
@@ -1209,6 +1215,8 @@ class RunDeepDive {
     this.avgGhapSecPerKm,
     this.elevGainM,
     this.trimp,
+    this.avgHrBpm,
+    this.maxHrBpm,
     this.efGap,
     this.decouplingPct,
     this.decouplingRating,
@@ -1236,6 +1244,8 @@ class RunDeepDive {
       avgGhapSecPerKm: (sum['avg_ghap_sec_per_km'] as num?)?.toDouble(),
       elevGainM: (sum['elev_gain_m'] as num?)?.toDouble(),
       trimp: (ld['trimp'] as num?)?.toDouble(),
+      avgHrBpm: (sum['avg_hr_bpm'] as num?)?.toDouble(),
+      maxHrBpm: (sum['max_hr_bpm'] as num?)?.toDouble(),
       efGap: (phy['efficiency_factor_gap'] as num?)?.toDouble(),
       decouplingPct: (dec['pa_hr_pct'] as num?)?.toDouble(),
       decouplingRating: dec['rating']?.toString(),

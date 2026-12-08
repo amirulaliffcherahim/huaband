@@ -1990,6 +1990,10 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
   }
 
   void _showDetail(WorkoutSummary w) {
+    // Band workouts resolve to band_<startTime> on the server. Reusing the same
+    // deep dive the Strava rows render is what gives a band-synced run its map,
+    // GAP, HR and cadence scrub instead of a bare squiggle.
+    final scienceFuture = c.fetchRunDeepDive('band_${w.startTime}');
     showBlurredSheet<void>(
       context,
       title: w.typeName,
@@ -1997,7 +2001,11 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
         builder: (ctx, setSheetState) {
           final p = ctx.palette;
           final track = c.workoutTracks[w.number] ?? const <TrackPoint>[];
-          return Column(
+          return FutureBuilder<RunDeepDive?>(
+            future: scienceFuture,
+            builder: (ctx, snap) {
+              final sci = snap.data;
+              return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
@@ -2005,7 +2013,31 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                 style: AppType.caption(p.textMuted, size: 12),
               ),
               const SizedBox(height: 14),
-              if (track.length >= 2) ...[
+              if (sci != null) ...[
+                Row(
+                  children: [
+                    Expanded(child: ZenStat(_km(w.distance), 'distance')),
+                    Expanded(
+                        child: ZenStat(
+                            _dur(Duration(
+                                seconds: (w.duration ?? w.totalTime ?? 0))),
+                            'moving')),
+                    Expanded(child: ZenStat(_pace(w), 'pace')),
+                    Expanded(
+                      child: ZenStat(
+                        sci.avgGapSecPerKm != null
+                            ? _fmtPaceSec(sci.avgGapSecPerKm)
+                            : '—',
+                        'GAP',
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+              ],
+              if (sci != null && sci.trackPoints.length >= 2)
+                ZenRouteMapReplay(trackPoints: sci.trackPoints)
+              else if (track.length >= 2) ...[
                 Container(
                   height: 140,
                   width: double.infinity,
@@ -2020,6 +2052,47 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                 ),
                 const SizedBox(height: 16),
               ],
+              if (sci != null && sci.scrubPoints.length >= 2) ...[
+                const SizedBox(height: 16),
+                ZenRunScrubChart(points: sci.scrubPoints),
+              ],
+              if (sci != null) ...[
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ZenStat(
+                        (sci.elevGainM ?? 0) > 0
+                            ? '${sci.elevGainM!.round()} m'
+                            : '—',
+                        'elev gain',
+                      ),
+                    ),
+                    Expanded(
+                      child: ZenStat(
+                        sci.trimp != null && sci.trimp! > 0
+                            ? sci.trimp!.toStringAsFixed(0)
+                            : '—',
+                        'TRIMP',
+                      ),
+                    ),
+                    Expanded(
+                      child: ZenStat(
+                        sci.efGap != null ? sci.efGap!.toStringAsFixed(2) : '—',
+                        'EF',
+                      ),
+                    ),
+                    Expanded(
+                      child: ZenStat(
+                        sci.decouplingPct != null
+                            ? '${sci.decouplingPct!.toStringAsFixed(1)}%'
+                            : '—',
+                        'decoupling',
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               Wrap(
                 spacing: 18,
                 runSpacing: 14,
@@ -2029,15 +2102,21 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   _tile('Avg pace', _pace(w)),
                   _tile('Calories', w.calories != null ? '${w.calories} kcal' : '—'),
                   _tile('Avg HR',
-                      w.avgHeartRate != null ? '${w.avgHeartRate} bpm' : '—'),
+                      (sci?.avgHrBpm ?? w.avgHeartRate) != null
+                          ? '${(sci?.avgHrBpm ?? w.avgHeartRate)!.round()} bpm'
+                          : '—'),
                   _tile('Max HR',
-                      w.maxHeartRate != null ? '${w.maxHeartRate} bpm' : '—'),
+                      (sci?.maxHrBpm ?? w.maxHeartRate) != null
+                          ? '${(sci?.maxHrBpm ?? w.maxHeartRate)!.round()} bpm'
+                          : '—'),
                   _tile('Steps', w.stepCount?.toString() ?? '—'),
                   _tile('Elevation +',
                       w.elevationGain != null ? '${w.elevationGain} m' : '—'),
                   _tile('Load', w.workoutLoad?.toString() ?? '—'),
                   _tile('Recovery',
-                      w.recoveryTime != null ? '${w.recoveryTime} h' : '—'),
+                      w.recoveryTime != null
+                          ? '${(w.recoveryTime! / 60).round()} h'
+                          : '—'),
                 ],
               ),
               const SizedBox(height: 20),
@@ -2116,6 +2195,8 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                 ],
               ),
             ],
+          );
+            },
           );
         },
       ),
