@@ -175,7 +175,7 @@ class _HomeShellState extends State<HomeShell> {
                 body: SafeArea(
                   child: Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 820),
+                      constraints: const BoxConstraints(maxWidth: 1120),
                       child: ConnectionScreen(controller: _controller),
                     ),
                   ),
@@ -222,7 +222,7 @@ class _HomeShellState extends State<HomeShell> {
               // cards. Phones are narrower than this and are unaffected.
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 820),
+                  constraints: const BoxConstraints(maxWidth: 1120),
                   child: IndexedStack(index: index, children: screens),
                 ),
               ),

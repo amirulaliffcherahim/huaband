@@ -44,13 +44,13 @@ class AppType {
     return FontWeight.values[index];
   }
 
-  /// The one number that matters on a screen: 36–42sp, 750–800, tight tracking.
-  static TextStyle hero(Color color, {double size = 38, double weight = 780}) =>
+  /// The one number that matters on a screen: 38–52sp, 800, tight tracking.
+  static TextStyle hero(Color color, {double size = 38, double weight = 800}) =>
       _style(
         size: size,
         weight: weight,
-        tracking: -0.8,
-        height: 1.05,
+        tracking: -1.2,
+        height: 1.0,
         color: color,
         tabular: true,
       );

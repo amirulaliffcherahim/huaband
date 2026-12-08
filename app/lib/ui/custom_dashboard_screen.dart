@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:huawei_protocol/huawei_protocol.dart';
@@ -45,14 +47,32 @@ class CustomDashboardScreen extends StatelessWidget {
               ]
             : rawCards;
 
+        final bottomClear = 64.0 + MediaQuery.paddingOf(context).bottom + 36.0;
+        final hasReadiness = cards.any((c) => c.id == 'readiness');
+        final hasMergedForm =
+            cards.any((c) => c.id == 'vo2') && cards.any((c) => c.id == 'races');
+        // The merged Running form card already shows the next race countdown, so
+        // the separate Next event card would print twincity twice on one screen.
+        final dropEvent = hasMergedForm &&
+            (controller.healthAnalytics?.events.isNotEmpty ?? false);
+        final gridCards = [
+          for (final c in cards)
+            if (!(hasReadiness && c.id == 'readiness') &&
+                !(hasMergedForm && (c.id == 'vo2' || c.id == 'races')) &&
+                !(dropEvent && c.id == 'event'))
+              c,
+        ];
+
         return RefreshIndicator(
           color: p.accent,
+          edgeOffset: 0,
+          displacement: 12,
           onRefresh: () async {
             HapticFeedback.mediumImpact();
             await controller.syncNow();
           },
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
+            padding: EdgeInsets.fromLTRB(16, 0, 16, bottomClear),
             children: [
               ZenHeader(
                 'Dashboard',
@@ -73,6 +93,20 @@ class CustomDashboardScreen extends StatelessWidget {
                 _EmptyGoalsBar(onOpenTab: onOpenTab),
                 const SizedBox(height: 12),
               ],
+              if (hasReadiness) ...[
+                _ReadinessHeroCard(
+                  controller: controller,
+                  onTap: () => onOpenTab?.call(1),
+                ),
+                const SizedBox(height: 14),
+              ],
+              if (hasMergedForm) ...[
+                _RunningFormHeroCard(
+                  controller: controller,
+                  onTap: () => onOpenTab?.call(1),
+                ),
+                const SizedBox(height: 14),
+              ],
               if (cards.isEmpty)
                 ZenEmpty(
                   icon: Icons.dashboard_customize_outlined,
@@ -81,13 +115,13 @@ class CustomDashboardScreen extends StatelessWidget {
                 )
               else if (prefs.bento)
                 _Bento(
-                  cards: cards,
+                  cards: gridCards,
                   controller: controller,
                   onOpenTab: onOpenTab,
                   onOpenConnection: onOpenConnection,
                 )
               else
-                for (final spec in cards)
+                for (final spec in gridCards)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: _Card(
@@ -101,7 +135,7 @@ class CustomDashboardScreen extends StatelessWidget {
                 const SizedBox(height: 4),
                 Center(
                   child: Text(
-                    '${cards.length} of ${dashboardCards.length} cards · tap Edit to customize',
+                    '${gridCards.length} of ${dashboardCards.length} cards · tap Edit to customize',
                     style: AppType.caption(p.textMuted, size: 11),
                   ),
                 ),
@@ -279,34 +313,49 @@ class _Card extends StatelessWidget {
 
       case 'steps':
         final steps = todayActivity(controller);
-        if (compact) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: ZenHero(grouped(steps.steps), unit: 'steps', size: 24),
-              ),
-              const SizedBox(height: 8),
-              Row(
+        final progress = (steps.steps / 8000.0).clamp(0.0, 1.0);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ZenStat((steps.metres / 1000).toStringAsFixed(2), 'km'),
-                  const SizedBox(width: 12),
-                  ZenStat('${steps.kcal}', 'kcal'),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: ZenHero(grouped(steps.steps),
+                        unit: 'steps', size: compact ? 26 : 32),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${(steps.metres / 1000).toStringAsFixed(2)} km · ${steps.kcal} kcal',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.numeric(p.textMuted, size: 11.5, weight: 560),
+                  ),
                 ],
               ),
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            ZenHero(grouped(steps.steps), unit: 'steps', size: 32),
-            const Spacer(),
-            ZenStat((steps.metres / 1000).toStringAsFixed(2), 'km'),
-            const SizedBox(width: 14),
-            ZenStat('${steps.kcal}', 'kcal'),
+            ),
+            const SizedBox(width: 10),
+            SizedBox(
+              width: 44,
+              height: 44,
+              child: CustomPaint(
+                painter: _RingPainter(
+                  progress: progress,
+                  color: p.accent,
+                  track: p.fill,
+                ),
+                child: Center(
+                  child: Text(
+                    '${(progress * 100).round()}%',
+                    style: AppType.numeric(p.textSecondary,
+                        size: 10, weight: 700),
+                  ),
+                ),
+              ),
+            ),
           ],
         );
 
@@ -349,54 +398,36 @@ class _Card extends StatelessWidget {
         );
 
       case 'vo2':
-        final pmc = controller.pmcSnapshot;
-        if (pmc != null && pmc.vdotCurrent != null) {
-          final tsb = pmc.runTsb.round();
-          final form = tsb >= 5
-              ? 'Fresh'
-              : tsb >= -10
-                  ? 'Optimal'
-                  : 'Fatigued';
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ZenHero(pmc.vdotCurrent!.toStringAsFixed(1),
-                  unit: 'VDOT', size: big),
-              const SizedBox(height: 6),
-              _badge(context, '$form · CTL ${pmc.runCtl.round()} · TSB $tsb'),
-            ],
-          );
-        }
-        final ph = analytics?.physiology ?? const {};
-        final form = '${ph['formLabel'] ?? '—'}';
+        final form = unifiedRunningForm(controller);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ZenHero('${ph['vo2Max'] ?? '—'}', unit: 'VO2', size: big),
+            ZenHero(
+              form.vo2 == null ? '—' : form.vo2!.toStringAsFixed(1),
+              unit: form.vo2Unit,
+              size: big,
+            ),
             const SizedBox(height: 6),
-            if (ph.isNotEmpty) _badge(context, '$form · TSB ${ph['tsb'] ?? 0}'),
+            _badge(context,
+                '${form.formLabel} · CTL ${form.ctl} · TSB ${form.tsb}'),
           ],
         );
 
       case 'races':
-        final preds = controller.pmcSnapshot?.predictionsSec ?? const {};
-        if (preds.isNotEmpty) {
-          return Row(
+        final form = unifiedRunningForm(controller);
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          decoration: BoxDecoration(
+            color: p.fill,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
             children: [
-              Expanded(child: _mini(context, '5K', _fmtSec(preds['5k']))),
-              Expanded(child: _mini(context, '10K', _fmtSec(preds['10k']))),
-              Expanded(
-                  child: _mini(context, '21.1K', _fmtSec(preds['21.1k']))),
+              Expanded(child: _mini(context, '5K', form.p5k ?? '—')),
+              Expanded(child: _mini(context, '10K', form.p10k ?? '—')),
+              Expanded(child: _mini(context, '21.1K', form.p21k ?? '—')),
             ],
-          );
-        }
-        final pr = analytics?.predictions ?? const {};
-        return Row(
-          children: [
-            Expanded(child: _mini(context, '5K', '${pr['t5k'] ?? '—'}')),
-            Expanded(child: _mini(context, '10K', '${pr['t10k'] ?? '—'}')),
-            Expanded(child: _mini(context, '21.1K', '${pr['tHalf'] ?? '—'}')),
-          ],
+          ),
         );
 
       case 'event':
@@ -430,8 +461,24 @@ class _Card extends StatelessWidget {
       case 'runplan':
         final plans = controller.savedRunPlans;
         if (plans.isEmpty) {
-          return Text('No run plan yet',
-              style: AppType.body(p.textMuted, size: 13));
+          final evName = (analytics?.events.isNotEmpty ?? false)
+              ? '${analytics!.events.first['name']}'
+              : null;
+          return Row(
+            children: [
+              Icon(Icons.add_circle_outline_rounded,
+                  size: 16, color: p.accent),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  evName != null ? 'Plan run for $evName' : 'Create run plan',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.label(p.accent, size: 12.5),
+                ),
+              ),
+            ],
+          );
         }
         final plan = plans.first;
         return Column(
@@ -487,19 +534,69 @@ class _Card extends StatelessWidget {
         );
 
       case 'hr':
-        final hr = recentHr(controller);
-        return _Value(
-          value: hr.isEmpty ? '—' : '${hr.last}',
-          unit: 'bpm',
-          size: big,
+        final last = latestHrReading(controller);
+        final series = recentHr(controller, limit: 48);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ZenHero(last == null ? '—' : '${last.value}',
+                      unit: 'bpm', size: big),
+                  if (last != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      last.whenLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.caption(p.textMuted, size: 10.5),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (series.length >= 2)
+              SizedBox(
+                width: 64,
+                height: 28,
+                child: ZenSparkline(values: series, color: Brand.z2),
+              ),
+          ],
         );
 
       case 'spo2':
-        final spo2 = recentSpo2(controller);
-        return _Value(
-          value: spo2.isEmpty ? '—' : '${spo2.last}',
-          unit: '%',
-          size: big,
+        final last = latestSpo2Reading(controller);
+        final series = recentSpo2(controller, limit: 48);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ZenHero(last == null ? '—' : '${last.value}',
+                      unit: '%', size: big),
+                  if (last != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      last.whenLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.caption(p.textMuted, size: 10.5),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (series.length >= 2)
+              SizedBox(
+                width: 64,
+                height: 28,
+                child: ZenSparkline(values: series, color: Brand.lifted),
+              ),
+          ],
         );
 
       case 'stress':
@@ -567,15 +664,6 @@ class _Card extends StatelessWidget {
     return null;
   }
 
-  String _fmtSec(int? sec) {
-    if (sec == null || sec <= 0) return '—';
-    final d = Duration(seconds: sec);
-    final h = d.inHours;
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return h > 0 ? '$h:$m:$s' : '${d.inMinutes}:$s';
-  }
-
   Widget _badge(BuildContext context, String text, {Color? tone}) {
     return ZenBadge(text, color: tone ?? context.palette.accent);
   }
@@ -617,6 +705,376 @@ class _Value extends StatelessWidget {
           footer!,
         ],
       ],
+    );
+  }
+}
+
+/// Full-width Hero Morning Readiness card with 240° segmented radial arc gauge,
+/// ambient status glow, concise guidance headline, and 3-stat vital strip.
+class _ReadinessHeroCard extends StatelessWidget {
+  final BandController controller;
+  final VoidCallback? onTap;
+
+  const _ReadinessHeroCard({required this.controller, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final analytics = controller.healthAnalytics;
+    final score = analytics?.readinessScore;
+    final label = analytics?.readinessLabel ?? 'No data';
+    final sleep = sleepStages(controller);
+    final lastSpo2 = latestSpo2Reading(controller);
+    final rhr = (analytics?.baselines['rhr7d'] as num?)?.round();
+    final risk = controller.riskSnapshot;
+
+    final tone = score == null
+        ? p.textMuted
+        : score < 50
+            ? p.highlight
+            : score >= 75
+                ? p.good
+                : p.accent;
+
+    String headline;
+    if (risk != null && risk.safeMaxKmToday != null) {
+      final ph = risk.phase.isNotEmpty
+          ? '${risk.phase[0].toUpperCase()}${risk.phase.substring(1)}'
+          : 'Training';
+      final lvl = risk.riskLevel == 'green'
+          ? 'Clear'
+          : risk.riskLevel == 'amber'
+              ? 'Watch'
+              : 'Caution';
+      headline =
+          '$ph · $lvl — keep today\'s run ≤ ${risk.safeMaxKmToday!.toStringAsFixed(1)} km';
+    } else if (score == null) {
+      headline = 'Wear your band overnight to unlock daily readiness';
+    } else if (score >= 75) {
+      headline = 'Primed for quality training today';
+    } else if (score >= 55) {
+      headline = 'Steady recovery — keep effort controlled today';
+    } else {
+      headline = 'Recovery strained — prioritize easy movement or rest';
+    }
+
+    Widget dotStat(Color c, String k, String v) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Text(k, style: AppType.caption(p.textMuted, size: 11.5)),
+            const SizedBox(width: 4),
+            Text(v,
+                style: AppType.numeric(p.textPrimary, size: 12, weight: 700)),
+          ],
+        );
+
+    return ZenCard(
+      onTap: onTap,
+      heroGlow: score == null ? null : tone,
+      padding: const EdgeInsets.all(20),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 108,
+            height: 108,
+            child: CustomPaint(
+              painter: _ArcGaugePainter(
+                progress: score == null ? 0.0 : (score / 100.0).clamp(0.0, 1.0),
+                color: tone,
+                track: p.isDark ? const Color(0x17FFFFFF) : p.fill,
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    score == null ? '—' : '$score',
+                    style: AppType.hero(p.textPrimary, size: 36, weight: 800),
+                  ),
+                  const SizedBox(height: 2),
+                  ZenBadge(label, color: tone),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 20),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Morning readiness',
+                    style: AppType.caption(p.textMuted, size: 11.5)),
+                const SizedBox(height: 6),
+                Text(
+                  headline,
+                  style: AppType.rowTitle(p.textPrimary).copyWith(height: 1.3),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 6,
+                  children: [
+                    dotStat(Brand.sleepRem, 'Sleep',
+                        durationLabel(sleep.asleep)),
+                    dotStat(
+                        Brand.z2, 'RHR', rhr != null ? '$rhr bpm' : '—'),
+                    dotStat(Brand.lifted, 'SpO2',
+                        lastSpo2 != null ? '${lastSpo2.value}%' : '—'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ArcGaugePainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  final Color track;
+
+  _ArcGaugePainter({
+    required this.progress,
+    required this.color,
+    required this.track,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (math.min(size.width, size.height) / 2) - 6;
+    const startAngle = (150 * math.pi) / 180; // 240° sweep
+    const sweepTotal = (240 * math.pi) / 180;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+
+    canvas.drawArc(
+      rect,
+      startAngle,
+      sweepTotal,
+      false,
+      Paint()
+        ..color = track
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 8.5
+        ..strokeCap = StrokeCap.round,
+    );
+    if (progress > 0) {
+      canvas.drawArc(
+        rect,
+        startAngle,
+        sweepTotal * progress,
+        false,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 8.5
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ArcGaugePainter old) =>
+      old.progress != progress || old.color != color;
+}
+
+class _RingPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  final Color track;
+
+  _RingPainter({
+    required this.progress,
+    required this.color,
+    required this.track,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (math.min(size.width, size.height) / 2) - 3;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = track
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.5,
+    );
+    if (progress > 0) {
+      canvas.drawArc(
+        rect,
+        -math.pi / 2,
+        2 * math.pi * progress,
+        false,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4.5
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RingPainter old) =>
+      old.progress != progress || old.color != color;
+}
+
+/// Full-width Running Form & Race Readiness card (merges VO2/VDOT + Race
+/// predictions into one balanced 2-column card, eliminating the orphan card).
+class _RunningFormHeroCard extends StatelessWidget {
+  final BandController controller;
+  final VoidCallback? onTap;
+
+  const _RunningFormHeroCard({required this.controller, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final form = unifiedRunningForm(controller);
+    final events = controller.healthAnalytics?.events ?? const [];
+    final nextEv = events.isNotEmpty ? events.first : null;
+
+    Widget predCol(String dist, String val) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(dist, style: AppType.caption(p.textMuted, size: 11)),
+              const SizedBox(height: 3),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  val,
+                  style: AppType.numeric(p.textPrimary, size: 17, weight: 740),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    return ZenCard(
+      onTap: onTap,
+      padding: const EdgeInsets.all(18),
+      child: LayoutBuilder(
+        builder: (_, box) {
+          final wide = box.maxWidth >= 560;
+          final left = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text('Running form',
+                      style: AppType.caption(p.textMuted, size: 11.5)),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      '· ${form.sourceLabel}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.caption(p.textMuted, size: 10.5),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 10,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.end,
+                children: [
+                  ZenHero(
+                    form.vo2 == null ? '—' : form.vo2!.toStringAsFixed(1),
+                    unit: form.vo2Unit,
+                    size: 32,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: ZenBadge(
+                      '${form.formLabel} · CTL ${form.ctl} · TSB ${form.tsb}',
+                      color: form.tsb >= -10 ? p.accent : p.highlight,
+                    ),
+                  ),
+                ],
+              ),
+              if (nextEv != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    ZenBadge('${nextEv['daysLeft']}d', color: p.highlight),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        '${nextEv['name']} · ${nextEv['distanceKm']} km',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppType.caption(p.textSecondary, size: 11.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          );
+
+          final right = Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: p.fill,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                predCol('5K', form.p5k ?? '—'),
+                Container(
+                  width: 1,
+                  height: 28,
+                  margin: const EdgeInsets.symmetric(horizontal: 10),
+                  color: p.isDark ? const Color(0x14FFFFFF) : p.cardBorder,
+                ),
+                predCol('10K', form.p10k ?? '—'),
+                Container(
+                  width: 1,
+                  height: 28,
+                  margin: const EdgeInsets.symmetric(horizontal: 10),
+                  color: p.isDark ? const Color(0x14FFFFFF) : p.cardBorder,
+                ),
+                predCol('21.1K', form.p21k ?? '—'),
+              ],
+            ),
+          );
+
+          if (wide) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(flex: 6, child: left),
+                const SizedBox(width: 16),
+                Expanded(flex: 5, child: right),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              left,
+              const SizedBox(height: 12),
+              right,
+            ],
+          );
+        },
+      ),
     );
   }
 }

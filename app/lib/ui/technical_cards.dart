@@ -4,6 +4,7 @@ import '../data/band_controller.dart';
 import 'design/app_colors.dart';
 import 'design/app_typography.dart';
 import 'design/zen_card.dart';
+import 'health_metrics.dart';
 
 /// Technical, rarely-touched configuration. Lives in Connection, never on the
 /// data screens: those are for readings, not for URLs.
@@ -111,7 +112,7 @@ class _ServerCardState extends State<ServerCard> {
                     ),
                     Expanded(
                       child: Text(
-                        '${d.steps} steps · ${d.calories} kcal · ${d.distance} m',
+                        '${d.steps} steps · ${normalizeKcal(d.calories, steps: d.steps)} kcal · ${d.distance} m',
                         style: AppType.caption(p.textSecondary, size: 11.5),
                       ),
                     ),

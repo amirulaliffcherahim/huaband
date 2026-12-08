@@ -6,10 +6,13 @@ import 'package:flutter/services.dart';
 import '../../data/health_api.dart';
 import 'app_colors.dart';
 import 'app_typography.dart';
+import 'zen_card.dart';
 
-/// Vertical bars for discrete comparison (per day, per hour). One colour for
-/// the series, the current bar accented; values labelled when they fit.
-class ZenBarChart extends StatelessWidget {
+/// Vertical bars for discrete comparison (per day, per hour, per zone).
+/// Automatically scrolls left/right with a pinned Y-axis when there are many
+/// bars; tap any bar (or long-press + drag) to snap a vertical crosshair and
+/// read its exact value in the header.
+class ZenBarChart extends StatefulWidget {
   final List<({String label, int value})> bars;
   final double height;
   final Color? color;
@@ -18,117 +21,776 @@ class ZenBarChart extends StatelessWidget {
   final bool showValues;
   final String Function(int value)? format;
   final String? emptyLabel;
+  final double barSlotWidth;
 
   const ZenBarChart({
     super.key,
     required this.bars,
-    this.height = 108,
+    this.height = 140,
     this.color,
     this.colors,
     this.highlightIndex,
     this.showValues = true,
     this.format,
     this.emptyLabel,
+    this.barSlotWidth = 34,
   });
+
+  @override
+  State<ZenBarChart> createState() => _ZenBarChartState();
+}
+
+class _ZenBarChartState extends State<ZenBarChart> {
+  int? _selected;
+
+  void _pickIdx(int i, int len, {bool toggle = false}) {
+    final clamped = i.clamp(0, len - 1);
+    if (toggle && _selected == clamped) {
+      setState(() => _selected = null);
+      return;
+    }
+    if (_selected != clamped) {
+      HapticFeedback.selectionClick();
+      setState(() => _selected = clamped);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final data = [for (final b in bars) if (b.value >= 0) b];
+    final data = [for (final b in widget.bars) if (b.value >= 0) b];
     if (data.isEmpty) {
       return SizedBox(
-        height: height,
+        height: widget.height,
         child: Center(
-          child: Text(emptyLabel ?? 'No data yet',
+          child: Text(widget.emptyLabel ?? 'No data yet',
               style: AppType.caption(p.textMuted)),
         ),
       );
     }
     final maxV = data.map((b) => b.value).reduce(math.max);
-    final top = maxV <= 0 ? 1 : maxV;
-    final focus = (highlightIndex ?? data.length - 1).clamp(0, data.length - 1);
-    final tone = color ?? p.accent;
-    final showLabels = showValues && data.length <= 8;
-    final plotHeight =
-        math.max(8.0, height - (showLabels ? 16 + 3 : 0) - 6 - 14);
+    final axis = computeNiceTicks(0, maxV.toDouble(), zeroBased: true);
+    final top = axis.max <= 0 ? 1.0 : axis.max;
+    final nonZero = [for (final b in data) if (b.value > 0) b.value];
+    final avgV = nonZero.isEmpty
+        ? 0
+        : (nonZero.reduce((a, b) => a + b) / nonZero.length).round();
+    final totalV = data.fold<int>(0, (s, b) => s + b.value);
+    final sel = _selected != null ? _selected!.clamp(0, data.length - 1) : null;
+    final focus = sel ?? (widget.highlightIndex ?? data.length - 1).clamp(0, data.length - 1);
+    final tone = widget.color ?? p.accent;
+    final fmt = widget.format ?? (int v) => '$v';
 
     return Semantics(
       label: data.map((b) => '${b.label} ${b.value}').join(', '),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (!showLabels)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(
-                'Max ${format?.call(maxV) ?? '$maxV'}',
+          Row(
+            children: [
+              if (sel != null) ...[
+                Container(
+                  width: 6,
+                  height: 6,
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(color: tone, shape: BoxShape.circle),
+                ),
+                Text(data[sel].label,
+                    style: AppType.caption(p.textPrimary, size: 11.5)),
+                const SizedBox(width: 8),
+                Text(fmt(data[sel].value),
+                    style: AppType.numeric(p.textPrimary, size: 13.5, weight: 700)),
+              ] else ...[
+                Text('Total ${fmt(totalV)}',
+                    style: AppType.numeric(p.textPrimary, size: 12, weight: 650)),
+              ],
+              const Spacer(),
+              Text(
+                'Active avg ${fmt(avgV)} · Max ${fmt(maxV)}',
                 style: AppType.numeric(p.textMuted, size: 10.5, weight: 560),
               ),
-            ),
-          SizedBox(
-            height: height,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (var i = 0; i < data.length; i++)
-                  Expanded(
+            ],
+          ),
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, box) {
+              const yAxisW = 36.0;
+              final availW = math.max(80.0, box.maxWidth - yAxisW);
+              final scrollable = data.length > 8 &&
+                  data.length * widget.barSlotWidth > availW;
+              final slotW = scrollable
+                  ? widget.barSlotWidth
+                  : availW / data.length;
+              final canvasW = scrollable ? data.length * slotW : availW;
+              // Strict bar width bounds: never stretch into giant slabs on 2-3 bars.
+              final barW = (slotW * 0.56).clamp(10.0, 28.0);
+              final showBarLabels = widget.showValues && slotW >= 32;
+              final plotHeight = math.max(20.0, widget.height - 22);
+
+              void pickAtDx(double dx, {bool toggle = false}) {
+                final i = (dx / slotW).floor().clamp(0, data.length - 1);
+                _pickIdx(i, data.length, toggle: toggle);
+              }
+
+              final barsRow = SizedBox(
+                width: canvasW,
+                height: widget.height,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      bottom: 22,
+                      child: CustomPaint(
+                        painter: _SimpleGridPainter(
+                          gridColor: p.isDark
+                              ? const Color(0x0FFFFFFF)
+                              : p.cardBorder,
+                          crosshairX: sel != null ? (sel + 0.5) * slotW : null,
+                          crosshairColor: p.textPrimary.withValues(alpha: 0.45),
+                          tickFracs: [
+                            for (final t in axis.ticks)
+                              (1.0 - (t / top)).clamp(0.0, 1.0),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        for (var i = 0; i < data.length; i++)
+                          SizedBox(
+                            width: slotW,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                SizedBox(
+                                  height: plotHeight,
+                                  child: Stack(
+                                    alignment: Alignment.bottomCenter,
+                                    children: [
+                                      // Ghost track slot behind every bar
+                                      Container(
+                                        width: barW,
+                                        height: plotHeight,
+                                        decoration: BoxDecoration(
+                                          color: p.isDark
+                                              ? const Color(0x0AFFFFFF)
+                                              : p.fill.withValues(alpha: 0.6),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                      ),
+                                      if (data[i].value > 0)
+                                        Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.end,
+                                          children: [
+                                            if (showBarLabels)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                    bottom: 4),
+                                                child: Text(
+                                                  fmt(data[i].value),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.clip,
+                                                  style: AppType.numeric(
+                                                    i == focus
+                                                        ? p.textPrimary
+                                                        : p.textMuted,
+                                                    size: 9.5,
+                                                    weight: i == focus
+                                                        ? 700
+                                                        : 540,
+                                                  ),
+                                                ),
+                                              ),
+                                            Container(
+                                              height: ((plotHeight -
+                                                          (showBarLabels
+                                                              ? 18
+                                                              : 0)) *
+                                                      (data[i].value / top))
+                                                  .clamp(4.0, plotHeight),
+                                              width: barW,
+                                              decoration: BoxDecoration(
+                                                gradient: () {
+                                                  final base =
+                                                      widget.colors != null &&
+                                                              i <
+                                                                  widget.colors!
+                                                                      .length
+                                                          ? widget.colors![i]
+                                                          : tone;
+                                                  final dimmed =
+                                                      sel != null && sel != i;
+                                                  final topAlpha = dimmed
+                                                      ? 0.35
+                                                      : (i == focus
+                                                          ? 1.0
+                                                          : 0.85);
+                                                  final botAlpha = dimmed
+                                                      ? 0.14
+                                                      : (i == focus
+                                                          ? 0.42
+                                                          : 0.32);
+                                                  return LinearGradient(
+                                                    begin: Alignment.topCenter,
+                                                    end: Alignment.bottomCenter,
+                                                    colors: [
+                                                      base.withValues(
+                                                          alpha: topAlpha),
+                                                      base.withValues(
+                                                          alpha: botAlpha),
+                                                    ],
+                                                  );
+                                                }(),
+                                                borderRadius:
+                                                    const BorderRadius.vertical(
+                                                        top: Radius.circular(6)),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  data[i].label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.clip,
+                                  style: AppType.numeric(
+                                    i == sel ? p.textPrimary : p.textMuted,
+                                    size: 10,
+                                    weight: i == sel ? 700 : 540,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+
+              final interactive = scrollable
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: (d) => pickAtDx(d.localPosition.dx, toggle: true),
+                      onLongPressStart: (d) => pickAtDx(d.localPosition.dx),
+                      onLongPressMoveUpdate: (d) => pickAtDx(d.localPosition.dx),
+                      child: barsRow,
+                    )
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: (d) => pickAtDx(d.localPosition.dx, toggle: true),
+                      onHorizontalDragStart: (d) => pickAtDx(d.localPosition.dx),
+                      onHorizontalDragUpdate: (d) => pickAtDx(d.localPosition.dx),
+                      child: barsRow,
+                    );
+
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: yAxisW,
+                    height: widget.height - 22,
                     child: Padding(
-                      padding: EdgeInsets.symmetric(
-                          horizontal: data.length > 10 ? 1.5 : 3),
+                      padding: const EdgeInsets.only(right: 6, top: 2),
                       child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          if (showLabels)
+                          for (final t in axis.ticks.reversed)
                             Text(
-                              format?.call(data[i].value) ?? '${data[i].value}',
+                              fmt(t.round()),
                               maxLines: 1,
-                              style: AppType.numeric(
-                                i == focus ? p.textPrimary : p.textMuted,
-                                size: 10,
-                                weight: i == focus ? 650 : 540,
-                              ),
+                              overflow: TextOverflow.clip,
+                              style: AppType.numeric(p.textMuted,
+                                  size: 10, weight: 540),
                             ),
-                          const SizedBox(height: 3),
-                          Container(
-                            height: data[i].value == 0
-                                ? 0
-                                : plotHeight *
-                                    (data[i].value / top).clamp(0.02, 1.0),
-                            width: double.infinity,
-                            decoration: BoxDecoration(
-                              color: () {
-                                final base =
-                                    colors != null && i < colors!.length
-                                        ? colors![i]
-                                        : tone;
-                                return i == focus
-                                    ? base
-                                    : base.withValues(
-                                        alpha: p.isDark ? 0.35 : 0.28);
-                              }(),
-                              borderRadius: const BorderRadius.vertical(
-                                  top: Radius.circular(6)),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            data[i].label,
-                            maxLines: 1,
-                            overflow: TextOverflow.clip,
-                            style: AppType.numeric(p.textMuted,
-                                size: data.length > 10 ? 8.5 : 10, weight: 540),
-                          ),
                         ],
                       ),
                     ),
                   ),
-              ],
-            ),
+                  Expanded(
+                    child: scrollable
+                        ? ShaderMask(
+                            shaderCallback: (bounds) => const LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              colors: [
+                                Colors.transparent,
+                                Colors.white,
+                                Colors.white,
+                              ],
+                              stops: [0.0, 0.04, 1.0],
+                            ).createShader(bounds),
+                            blendMode: BlendMode.dstIn,
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              reverse: true,
+                              padding: const EdgeInsets.only(left: 8),
+                              child: interactive,
+                            ),
+                          )
+                        : interactive,
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),
     );
   }
+}
+
+class _SimpleGridPainter extends CustomPainter {
+  final Color gridColor;
+  final double? crosshairX;
+  final Color crosshairColor;
+  final List<double>? tickFracs;
+
+  _SimpleGridPainter({
+    required this.gridColor,
+    required this.crosshairX,
+    required this.crosshairColor,
+    this.tickFracs,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final gp = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+    final fracs = tickFracs ?? const [0.0, 0.5, 1.0];
+    for (final frac in fracs) {
+      final y = frac * size.height;
+      for (var x = 0.0; x < size.width; x += 7) {
+        canvas.drawLine(
+            Offset(x, y), Offset(math.min(x + 3.5, size.width), y), gp);
+      }
+    }
+    if (crosshairX != null) {
+      canvas.drawLine(
+        Offset(crosshairX!, 0),
+        Offset(crosshairX!, size.height),
+        Paint()
+          ..color = crosshairColor
+          ..strokeWidth = 1.3,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SimpleGridPainter old) =>
+      old.crosshairX != crosshairX || old.gridColor != gridColor;
+}
+
+/// Apple Health / Oura style Min–Max Range Capsule Chart with Avg marker dot.
+/// Built for heart rate & SpO2 where an average alone hides real lows & peaks.
+/// Horizontally scrollable left/right with a pinned Y-axis; tap or long-press
+/// + drag to inspect each bucket's exact Min · Avg · Max breakdown.
+class ZenRangeBarChart extends StatefulWidget {
+  final List<({String label, String detail, int min, int avg, int max})> buckets;
+  final double height;
+  final Color? color;
+  final String unit;
+  final int? referenceValue;
+  final String? referenceLabel;
+  final double slotWidth;
+  final String? emptyLabel;
+
+  const ZenRangeBarChart({
+    super.key,
+    required this.buckets,
+    this.height = 190,
+    this.color,
+    this.unit = '',
+    this.referenceValue,
+    this.referenceLabel,
+    this.slotWidth = 34,
+    this.emptyLabel,
+  });
+
+  @override
+  State<ZenRangeBarChart> createState() => _ZenRangeBarChartState();
+}
+
+class _ZenRangeBarChartState extends State<ZenRangeBarChart> {
+  int? _selected;
+
+  void _pick(double dx, double slotW, int len, {bool toggle = false}) {
+    if (len == 0 || slotW <= 0) return;
+    final i = (dx / slotW).floor().clamp(0, len - 1);
+    if (toggle && _selected == i) {
+      setState(() => _selected = null);
+      return;
+    }
+    if (_selected != i) {
+      HapticFeedback.selectionClick();
+      setState(() => _selected = i);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final tone = widget.color ?? p.accent;
+    final nonEmpty = [for (final b in widget.buckets) if (b.max > 0) b];
+    if (nonEmpty.isEmpty) {
+      return SizedBox(
+        height: widget.height,
+        child: Center(
+          child: Text(widget.emptyLabel ?? 'No range readings yet',
+              style: AppType.caption(p.textMuted)),
+        ),
+      );
+    }
+    final data = widget.buckets;
+    final allMin = nonEmpty.map((b) => b.min).reduce(math.min);
+    final allMax = nonEmpty.map((b) => b.max).reduce(math.max);
+    final allAvg =
+        (nonEmpty.map((b) => b.avg).reduce((a, b) => a + b) / nonEmpty.length)
+            .round();
+
+    var rawMin = allMin.toDouble();
+    var rawMax = allMax.toDouble();
+    if (widget.referenceValue != null) {
+      rawMin = math.min(rawMin, widget.referenceValue!.toDouble());
+      rawMax = math.max(rawMax, widget.referenceValue!.toDouble());
+    }
+    final clampMax = widget.unit == '%' ? 100.0 : null;
+    final axis = computeNiceTicks(rawMin, rawMax, clampMax: clampMax);
+
+    final sel = _selected != null ? _selected!.clamp(0, data.length - 1) : null;
+    final u = widget.unit.isEmpty ? '' : ' ${widget.unit}';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            if (sel != null && data[sel].max > 0) ...[
+              Container(
+                width: 6,
+                height: 6,
+                margin: const EdgeInsets.only(right: 6),
+                decoration: BoxDecoration(color: tone, shape: BoxShape.circle),
+              ),
+              Text(data[sel].detail,
+                  style: AppType.caption(p.textPrimary, size: 11.5)),
+              const SizedBox(width: 8),
+              Text(
+                '${data[sel].min}–${data[sel].max}$u',
+                style: AppType.numeric(p.textPrimary, size: 13.5, weight: 700),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'avg ${data[sel].avg}',
+                style: AppType.numeric(p.textMuted, size: 11.5, weight: 600),
+              ),
+            ] else ...[
+              Text(
+                'Range $allMin–$allMax$u',
+                style: AppType.numeric(p.textPrimary, size: 13, weight: 700),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Avg $allAvg$u',
+                style: AppType.numeric(p.textMuted, size: 11.5, weight: 580),
+              ),
+            ],
+            const Spacer(),
+            if (widget.referenceLabel != null)
+              Text(widget.referenceLabel!,
+                  style: AppType.numeric(p.textMuted, size: 10.5, weight: 560)),
+          ],
+        ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (context, box) {
+            const yAxisW = 36.0;
+            final availW = math.max(80.0, box.maxWidth - yAxisW);
+            final scrollable = data.length * widget.slotWidth > availW;
+            final canvasW = scrollable
+                ? math.min(4096.0, data.length * widget.slotWidth)
+                : availW;
+            final slotW = canvasW / data.length;
+
+            final plot = SizedBox(
+              width: canvasW,
+              height: widget.height,
+              child: CustomPaint(
+                painter: _RangeCapsulePainter(
+                  buckets: data,
+                  minAxis: axis.min,
+                  maxAxis: axis.max,
+                  ticks: axis.ticks,
+                  slotW: slotW,
+                  selectedIdx: sel,
+                  color: tone,
+                  dotFill: p.card,
+                  ghostColor: p.isDark
+                      ? const Color(0x0AFFFFFF)
+                      : p.fill.withValues(alpha: 0.6),
+                  gridColor:
+                      p.isDark ? const Color(0x0FFFFFFF) : p.cardBorder,
+                  crosshairColor: p.textPrimary.withValues(alpha: 0.5),
+                  labelColor: p.textMuted,
+                  selectedLabelColor: p.textPrimary,
+                  referenceValue: widget.referenceValue,
+                  referenceColor: p.textMuted.withValues(alpha: 0.55),
+                  dangerBelow: widget.unit == '%' ? widget.referenceValue : null,
+                ),
+              ),
+            );
+
+            final interactive = scrollable
+                ? GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (d) =>
+                        _pick(d.localPosition.dx, slotW, data.length, toggle: true),
+                    onLongPressStart: (d) =>
+                        _pick(d.localPosition.dx, slotW, data.length),
+                    onLongPressMoveUpdate: (d) =>
+                        _pick(d.localPosition.dx, slotW, data.length),
+                    child: plot,
+                  )
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (d) =>
+                        _pick(d.localPosition.dx, slotW, data.length, toggle: true),
+                    onHorizontalDragStart: (d) =>
+                        _pick(d.localPosition.dx, slotW, data.length),
+                    onHorizontalDragUpdate: (d) =>
+                        _pick(d.localPosition.dx, slotW, data.length),
+                    child: plot,
+                  );
+
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: yAxisW,
+                  height: widget.height - 20,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 6, top: 4, bottom: 4),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        for (final t in axis.ticks.reversed)
+                          Text('${t.round()}',
+                              style: AppType.numeric(p.textMuted,
+                                  size: 10, weight: 540)),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: scrollable
+                      ? ShaderMask(
+                          shaderCallback: (bounds) => const LinearGradient(
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                            colors: [
+                              Colors.transparent,
+                              Colors.white,
+                              Colors.white,
+                            ],
+                            stops: [0.0, 0.04, 1.0],
+                          ).createShader(bounds),
+                          blendMode: BlendMode.dstIn,
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            reverse: true,
+                            padding: const EdgeInsets.only(left: 8),
+                            child: interactive,
+                          ),
+                        )
+                      : interactive,
+                ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _RangeCapsulePainter extends CustomPainter {
+  final List<({String label, String detail, int min, int avg, int max})> buckets;
+  final double minAxis;
+  final double maxAxis;
+  final List<double> ticks;
+  final double slotW;
+  final int? selectedIdx;
+  final Color color;
+  final Color dotFill;
+  final Color ghostColor;
+  final Color gridColor;
+  final Color crosshairColor;
+  final Color labelColor;
+  final Color selectedLabelColor;
+  final int? referenceValue;
+  final Color referenceColor;
+  final int? dangerBelow;
+
+  _RangeCapsulePainter({
+    required this.buckets,
+    required this.minAxis,
+    required this.maxAxis,
+    required this.ticks,
+    required this.slotW,
+    required this.selectedIdx,
+    required this.color,
+    required this.dotFill,
+    required this.ghostColor,
+    required this.gridColor,
+    required this.crosshairColor,
+    required this.labelColor,
+    required this.selectedLabelColor,
+    required this.referenceValue,
+    required this.referenceColor,
+    this.dangerBelow,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final plotH = size.height - 20;
+    const pad = 8.0;
+    final span = math.max(1.0, maxAxis - minAxis);
+    double yFor(num v) =>
+        (plotH - ((v - minAxis) / span) * (plotH - pad * 2) - pad)
+            .clamp(pad, plotH - pad);
+
+    // Subtle dashed horizontal gridlines at nice ticks
+    final gp = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+    for (final tv in ticks) {
+      final y = yFor(tv);
+      for (var x = 0.0; x < size.width; x += 7) {
+        canvas.drawLine(
+            Offset(x, y), Offset(math.min(x + 3.5, size.width), y), gp);
+      }
+    }
+
+    if (dangerBelow != null && dangerBelow! > minAxis) {
+      final dy = yFor(dangerBelow!);
+      canvas.drawRect(
+        Rect.fromLTRB(0, dy, size.width, plotH - pad),
+        Paint()..color = const Color(0x14F59E0B),
+      );
+    }
+
+    if (referenceValue != null &&
+        referenceValue! >= minAxis &&
+        referenceValue! <= maxAxis) {
+      final ry = yFor(referenceValue!);
+      final dp = Paint()
+        ..color = referenceColor
+        ..strokeWidth = 1.1;
+      for (var x = 0.0; x < size.width; x += 6) {
+        canvas.drawLine(Offset(x, ry), Offset(math.min(x + 3, size.width), ry), dp);
+      }
+    }
+
+    if (selectedIdx != null) {
+      final cx = (selectedIdx! + 0.5) * slotW;
+      canvas.drawLine(
+        Offset(cx, 0),
+        Offset(cx, plotH),
+        Paint()
+          ..color = crosshairColor
+          ..strokeWidth = 1.3,
+      );
+    }
+
+    const capW = 11.0;
+    for (var i = 0; i < buckets.length; i++) {
+      final b = buckets[i];
+      final cx = (i + 0.5) * slotW;
+      final isSel = selectedIdx == i;
+      final dimmed = selectedIdx != null && !isSel;
+
+      // Full-height rounded ghost track slot behind every bucket
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(cx - capW / 2, pad, capW, plotH - pad * 2),
+          const Radius.circular(capW / 2),
+        ),
+        Paint()..color = ghostColor,
+      );
+
+      if (b.max > 0) {
+        final yTop = yFor(b.max);
+        final yBot = yFor(b.min);
+        final yAvg = yFor(b.avg);
+        final capH = math.max(capW, yBot - yTop);
+        final topAdjusted = (yBot - yTop) < capW ? yAvg - capW / 2 : yTop;
+
+        final rect = RRect.fromRectAndRadius(
+          Rect.fromLTWH(cx - capW / 2, topAdjusted, capW, capH),
+          const Radius.circular(capW / 2),
+        );
+        canvas.drawRRect(
+          rect,
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                color.withValues(alpha: dimmed ? 0.35 : 0.95),
+                color.withValues(alpha: dimmed ? 0.18 : 0.55),
+              ],
+            ).createShader(rect.outerRect),
+        );
+
+        // Unmistakable ringed average dot: white fill with a 2dp stroke in the
+        // capsule's own accent, so it reads in light mode too.
+        if (!dimmed) {
+          canvas.drawCircle(
+            Offset(cx, yAvg),
+            3.5,
+            Paint()..color = Colors.white,
+          );
+          canvas.drawCircle(
+            Offset(cx, yAvg),
+            3.5,
+            Paint()
+              ..color = color
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.0,
+          );
+        }
+      }
+
+      // X-axis label
+      final tp = TextPainter(
+        text: TextSpan(
+          text: b.label,
+          style: AppType.numeric(
+            isSel ? selectedLabelColor : labelColor,
+            size: 10,
+            weight: isSel ? 700 : 540,
+          ),
+        ),
+        maxLines: 1,
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: slotW);
+      tp.paint(canvas, Offset(cx - tp.width / 2, plotH + 5));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RangeCapsulePainter old) =>
+      old.buckets != buckets ||
+      old.selectedIdx != selectedIdx ||
+      old.color != color;
 }
 
 /// Sleep depth over time. Directly labelled rows instead of a legend: the
@@ -346,6 +1008,7 @@ class ZenTidBar extends StatelessWidget {
 
 /// Interactive multi-track run scrub chart:
 /// Elevation area fill + GAP pace line + HR line + cadence-lock highlight.
+/// Tap to lock crosshair, drag to scrub live (shows Distance · GAP · HR · Elev).
 class ZenRunScrubChart extends StatefulWidget {
   final List<RunScrubPoint> points;
   final double height;
@@ -353,7 +1016,7 @@ class ZenRunScrubChart extends StatefulWidget {
   const ZenRunScrubChart({
     super.key,
     required this.points,
-    this.height = 170,
+    this.height = 220,
   });
 
   @override
@@ -375,10 +1038,14 @@ class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
     return "${s ~/ 60}'${(s % 60).toString().padLeft(2, '0')}\"";
   }
 
-  void _updateScrub(Offset local, double width) {
+  void _updateScrub(double dx, double width, {bool toggleIfSame = false}) {
     if (widget.points.isEmpty || width <= 0) return;
-    final frac = (local.dx / width).clamp(0.0, 1.0);
+    final frac = (dx / width).clamp(0.0, 1.0);
     final idx = (frac * (widget.points.length - 1)).round();
+    if (toggleIfSame && _activeIdx.value == idx) {
+      _activeIdx.value = null;
+      return;
+    }
     if (idx != _activeIdx.value) {
       HapticFeedback.selectionClick();
       _activeIdx.value = idx;
@@ -419,14 +1086,20 @@ class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
               builder: (_, idx, __) {
                 final active = idx != null ? widget.points[idx] : null;
                 if (active == null) {
-                  return Text('Drag to inspect',
+                  return Text('Tap / drag to inspect',
                       style: AppType.caption(p.textMuted, size: 10.5));
                 }
+                final elevStr = active.altM != null
+                    ? ' · ${active.altM!.round()}m'
+                    : '';
+                final cadStr = active.cadenceSpm != null && active.cadenceSpm! > 0
+                    ? ' · ${active.cadenceSpm}spm'
+                    : '';
                 return Text(
                   '${(active.distM / 1000).toStringAsFixed(2)}km · '
                   'GAP ${_fmtPace(active.gapSecPerKm)} · '
-                  '${active.hrBpm != null ? '${active.hrBpm!.round()}bpm' : '—'}',
-                  style: AppType.numeric(p.textPrimary, size: 11, weight: 640),
+                  '${active.hrBpm != null ? '${active.hrBpm!.round()}bpm' : '—'}$elevStr$cadStr',
+                  style: AppType.numeric(p.textPrimary, size: 11, weight: 700),
                 );
               },
             ),
@@ -434,14 +1107,16 @@ class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
         ),
         const SizedBox(height: 8),
         LayoutBuilder(
-          builder: (ctx, box) => GestureDetector(
-            onHorizontalDragStart: (d) => _updateScrub(d.localPosition, box.maxWidth),
-            onHorizontalDragUpdate: (d) => _updateScrub(d.localPosition, box.maxWidth),
-            onHorizontalDragEnd: (_) => _activeIdx.value = null,
-            onTapDown: (d) => _updateScrub(d.localPosition, box.maxWidth),
-            child: SizedBox(
+          builder: (ctx, box) {
+            final scrollable = widget.points.length > 160 &&
+                widget.points.length * 3.5 > box.maxWidth;
+            final canvasW = scrollable
+                ? math.min(4096.0, widget.points.length * 3.5)
+                : box.maxWidth;
+
+            final stack = SizedBox(
               height: widget.height,
-              width: double.infinity,
+              width: canvasW,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -466,13 +1141,40 @@ class _ZenRunScrubChartState extends State<ZenRunScrubChart> {
                     painter: _HairlineCursorPainter(
                       activeIdx: _activeIdx,
                       count: widget.points.length,
-                      color: p.textPrimary.withValues(alpha: 0.55),
+                      color: p.textPrimary.withValues(alpha: 0.65),
                     ),
                   ),
                 ],
               ),
-            ),
-          ),
+            );
+
+            if (scrollable) {
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (d) => _updateScrub(d.localPosition.dx, canvasW,
+                      toggleIfSame: true),
+                  onLongPressStart: (d) =>
+                      _updateScrub(d.localPosition.dx, canvasW),
+                  onLongPressMoveUpdate: (d) =>
+                      _updateScrub(d.localPosition.dx, canvasW),
+                  child: stack,
+                ),
+              );
+            }
+
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (d) =>
+                  _updateScrub(d.localPosition.dx, canvasW, toggleIfSame: true),
+              onHorizontalDragStart: (d) =>
+                  _updateScrub(d.localPosition.dx, canvasW),
+              onHorizontalDragUpdate: (d) =>
+                  _updateScrub(d.localPosition.dx, canvasW),
+              child: stack,
+            );
+          },
         ),
       ],
     );
@@ -664,7 +1366,7 @@ class ZenPmcChart extends StatefulWidget {
   const ZenPmcChart({
     super.key,
     required this.series,
-    this.height = 165,
+    this.height = 205,
   });
 
   @override
@@ -680,9 +1382,13 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
     super.dispose();
   }
 
-  void _scrub(Offset pos, double w) {
+  void _scrub(double dx, double w, {bool toggleIfSame = false}) {
     if (widget.series.isEmpty || w <= 0) return;
-    final i = ((pos.dx / w).clamp(0.0, 1.0) * (widget.series.length - 1)).round();
+    final i = ((dx / w).clamp(0.0, 1.0) * (widget.series.length - 1)).round();
+    if (toggleIfSame && _activeIdx.value == i) {
+      _activeIdx.value = null;
+      return;
+    }
     if (i != _activeIdx.value) {
       HapticFeedback.selectionClick();
       _activeIdx.value = i;
@@ -702,6 +1408,27 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
       );
     }
 
+    final allVals = <double>[0];
+    for (final d in widget.series) {
+      final pmc = (d['pmc'] as Map?) ?? const {};
+      allVals.add((pmc['run_ctl'] as num?)?.toDouble() ?? 0);
+      allVals.add((pmc['run_atl'] as num?)?.toDouble() ?? 0);
+      allVals.add((pmc['run_tsb'] as num?)?.toDouble() ?? 0);
+    }
+    // One nice-number domain, shared verbatim with _PmcPainter, so the pinned
+    // ticks and the plotted curves cannot disagree. targetCount 5 keeps the
+    // step at 10 for a ~38 max instead of jumping to 60 and squashing the curves.
+    final axis = computeNiceTicks(
+      allVals.reduce(math.min),
+      allVals.reduce(math.max),
+      targetCount: 5,
+    );
+    // Bind the domain to the ticks we actually draw, so no orphan tick can sit
+    // outside [minY, maxY] and paint above the card title.
+    final ctlTicks = axis.ticks;
+    final domainMin = ctlTicks.isEmpty ? axis.min : ctlTicks.first;
+    final domainMax = ctlTicks.isEmpty ? axis.max : ctlTicks.last;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -716,17 +1443,23 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
             ValueListenableBuilder<int?>(
               valueListenable: _activeIdx,
               builder: (_, idx, __) {
-                final sel = idx != null ? widget.series[idx] : null;
-                final selPmc = (sel?['pmc'] as Map?)?.cast<String, dynamic>();
-                if (sel == null || selPmc == null) {
-                  return Text('Drag to inspect',
+                final sel = idx != null
+                    ? widget.series[idx.clamp(0, widget.series.length - 1)]
+                    : widget.series.last;
+                final selPmc = (sel['pmc'] as Map?)?.cast<String, dynamic>();
+                if (selPmc == null) {
+                  return Text('Tap / drag to inspect',
                       style: AppType.caption(p.textMuted, size: 10.5));
                 }
                 return Text(
                   '${sel['date']} · CTL ${(selPmc['run_ctl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
                   'ATL ${(selPmc['run_atl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
                   'TSB ${(selPmc['run_tsb'] as num?)?.toStringAsFixed(1) ?? '—'}',
-                  style: AppType.numeric(p.textPrimary, size: 10.5, weight: 640),
+                  style: AppType.numeric(
+                    idx != null ? p.textPrimary : p.textSecondary,
+                    size: 10.5,
+                    weight: idx != null ? 700 : 600,
+                  ),
                 );
               },
             ),
@@ -734,14 +1467,18 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
         ),
         const SizedBox(height: 8),
         LayoutBuilder(
-          builder: (_, box) => GestureDetector(
-            onHorizontalDragStart: (d) => _scrub(d.localPosition, box.maxWidth),
-            onHorizontalDragUpdate: (d) => _scrub(d.localPosition, box.maxWidth),
-            onHorizontalDragEnd: (_) => _activeIdx.value = null,
-            onTapDown: (d) => _scrub(d.localPosition, box.maxWidth),
-            child: SizedBox(
+          builder: (_, box) {
+            const yAxisW = 30.0;
+            final availW = math.max(120.0, box.maxWidth - yAxisW);
+            const dayPx = 9.0;
+            final scrollable = widget.series.length * dayPx > availW;
+            final canvasW = scrollable
+                ? math.min(4096.0, widget.series.length * dayPx)
+                : availW;
+
+            final stack = SizedBox(
               height: widget.height,
-              width: double.infinity,
+              width: canvasW,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -754,10 +1491,16 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
                         activeIdx: null,
                         ctlColor: p.chartPace,
                         atlColor: p.chartHr,
-                        freshColor: p.chartGood.withValues(alpha: 0.22),
-                        fatigueColor: p.chartWarn.withValues(alpha: 0.22),
-                        gridColor: p.textMuted.withValues(alpha: 0.14),
+                        freshColor: const Color(0x382DD4BF), // Coastal Teal @ 22%
+                        fatigueColor: const Color(0x33FB7185), // Soft Coral @ 20%
+                        gridColor: p.isDark
+                            ? const Color(0x0FFFFFFF)
+                            : p.cardBorder,
                         cursorColor: p.textPrimary.withValues(alpha: 0.5),
+                        minY: domainMin,
+                        maxY: domainMax,
+                        ticks: ctlTicks,
+                        bottomGutter: 18,
                       ),
                     ),
                   ),
@@ -765,13 +1508,129 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
                     painter: _HairlineCursorPainter(
                       activeIdx: _activeIdx,
                       count: widget.series.length,
-                      color: p.textPrimary.withValues(alpha: 0.55),
+                      color: p.textPrimary.withValues(alpha: 0.65),
                     ),
                   ),
                 ],
               ),
-            ),
-          ),
+            );
+
+            final interactive = scrollable
+                ? GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (d) =>
+                        _scrub(d.localPosition.dx, canvasW, toggleIfSame: true),
+                    onLongPressStart: (d) => _scrub(d.localPosition.dx, canvasW),
+                    onLongPressMoveUpdate: (d) =>
+                        _scrub(d.localPosition.dx, canvasW),
+                    child: stack,
+                  )
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (d) =>
+                        _scrub(d.localPosition.dx, canvasW, toggleIfSame: true),
+                    onHorizontalDragStart: (d) =>
+                        _scrub(d.localPosition.dx, canvasW),
+                    onHorizontalDragUpdate: (d) =>
+                        _scrub(d.localPosition.dx, canvasW),
+                    child: stack,
+                  );
+
+            String shortDate(int i) {
+              final s = '${widget.series[i]['date'] ?? ''}';
+              final parts = s.split('-');
+              return parts.length == 3 ? '${parts[1]}/${parts[2]}' : s;
+            }
+            final tickCount = math.max(2, math.min(6, (canvasW / 85).floor()));
+            final tickIndices = <int>{0, widget.series.length - 1};
+            for (var t = 1; t < tickCount - 1; t++) {
+              tickIndices.add(((t / (tickCount - 1)) * (widget.series.length - 1)).round());
+            }
+            final sortedTicks = tickIndices.toList()..sort();
+
+            final plotWithAxis = SizedBox(
+              width: canvasW,
+              height: widget.height,
+              child: Stack(
+                children: [
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    width: canvasW,
+                    height: widget.height,
+                    child: interactive,
+                  ),
+                  // Dates live inside the reserved 18dp gutter, so the coral
+                  // TSB shading can never draw behind them.
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 2,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          for (final ti in sortedTicks)
+                            Text(
+                              shortDate(ti),
+                              style: AppType.numeric(p.textMuted,
+                                  size: 10, weight: 540),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: yAxisW,
+                  height: widget.height,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 4, top: 6, bottom: 6),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        for (final t in ctlTicks.reversed)
+                          Text('${t.round()}',
+                              style: AppType.numeric(p.textMuted,
+                                  size: 10, weight: 540)),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: scrollable
+                      ? ShaderMask(
+                          shaderCallback: (bounds) => const LinearGradient(
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                            colors: [
+                              Colors.transparent,
+                              Colors.white,
+                              Colors.white,
+                            ],
+                            stops: [0.0, 0.04, 1.0],
+                          ).createShader(bounds),
+                          blendMode: BlendMode.dstIn,
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            reverse: true,
+                            padding: const EdgeInsets.only(left: 8),
+                            child: plotWithAxis,
+                          ),
+                        )
+                      : plotWithAxis,
+                ),
+              ],
+            );
+          },
         ),
       ],
     );
@@ -800,6 +1659,10 @@ class _PmcPainter extends CustomPainter {
   final Color fatigueColor;
   final Color gridColor;
   final Color cursorColor;
+  final double minY;
+  final double maxY;
+  final List<double> ticks;
+  final double bottomGutter;
 
   _PmcPainter({
     required this.series,
@@ -810,6 +1673,10 @@ class _PmcPainter extends CustomPainter {
     required this.fatigueColor,
     required this.gridColor,
     required this.cursorColor,
+    required this.minY,
+    required this.maxY,
+    required this.ticks,
+    this.bottomGutter = 0,
   });
 
   @override
@@ -818,6 +1685,10 @@ class _PmcPainter extends CustomPainter {
     if (n < 2) return;
     final w = size.width;
     final h = size.height;
+    // Reserve the X-axis gutter and clip, so negative TSB coral shading can
+    // never draw behind the date labels or over the card title.
+    final plotH = math.max(1.0, h - bottomGutter);
+    canvas.clipRect(Rect.fromLTWH(0, 0, w, plotH));
 
     final ctls = <double>[];
     final atls = <double>[];
@@ -829,20 +1700,35 @@ class _PmcPainter extends CustomPainter {
       tsbs.add((p['run_tsb'] as num?)?.toDouble() ?? 0);
     }
 
-    final allVals = [...ctls, ...atls, ...tsbs, 0.0];
-    final minV = allVals.reduce(math.min) - 3;
-    final maxV = allVals.reduce(math.max) + 3;
-    final span = math.max(10.0, maxV - minV);
-    double xOf(int i) => (i / (n - 1)) * w;
-    double yOf(double v) => h - 8 - ((v - minV) / span) * (h - 16);
+    // Domain comes from the caller so the pinned ticks and the plotted pixels
+    // share one scale; nothing is recomputed here.
+    final minV = minY;
+    final maxV = maxY;
+    final span = math.max(1.0, maxV - minV);
+    const padX = 6.0;
+    final plotW = math.max(1.0, w - padX * 2);
+    double xOf(int i) => padX + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+    double yOf(double v) => plotH - 6 - ((v - minV) / span) * (plotH - 12);
 
-    // Zero baseline
+    // Dashed gridlines on the shared ticks
+    final dash = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+    for (final t in ticks) {
+      if (t < minV - 0.001 || t > maxV + 0.001) continue;
+      final gy = yOf(t);
+      for (var x = 0.0; x < w; x += 7) {
+        canvas.drawLine(Offset(x, gy), Offset(math.min(x + 3.5, w), gy), dash);
+      }
+    }
+
+    // Zero baseline, exactly on the 0 tick
     final y0 = yOf(0);
     canvas.drawLine(
       Offset(0, y0),
       Offset(w, y0),
       Paint()
-        ..color = gridColor
+        ..color = cursorColor.withValues(alpha: 0.35)
         ..strokeWidth = 1.2,
     );
 
@@ -893,31 +1779,44 @@ class _PmcPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PmcPainter old) =>
-      old.series != series || old.activeIdx != activeIdx;
+      old.series != series ||
+      old.activeIdx != activeIdx ||
+      old.minY != minY ||
+      old.maxY != maxY ||
+      old.bottomGutter != bottomGutter;
 }
 
 /// 60-day Nocturnal RHR dots inside a translucent ±0.5 SD SWC corridor.
-class ZenCorridorChart extends StatelessWidget {
+class ZenCorridorChart extends StatefulWidget {
   final List<Map<String, dynamic>> series;
   final double height;
 
   const ZenCorridorChart({
     super.key,
     required this.series,
-    this.height = 110,
+    this.height = 148,
   });
+
+  @override
+  State<ZenCorridorChart> createState() => _ZenCorridorChartState();
+}
+
+class _ZenCorridorChartState extends State<ZenCorridorChart> {
+  int? _selectedPtIdx;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final slice = series.length > 60 ? series.sublist(series.length - 60) : series;
-    final pts = <({int idx, double rhr, double? mean, double? sd})>[];
+    final slice = widget.series;
+    final pts =
+        <({int idx, String date, double rhr, double? mean, double? sd})>[];
     for (var i = 0; i < slice.length; i++) {
       final rec = (slice[i]['recovery'] as Map?) ?? const {};
       final r = (rec['nocturnal_rhr_bpm'] as num?)?.toDouble();
       if (r != null) {
         pts.add((
           idx: i,
+          date: '${slice[i]['date'] ?? ''}',
           rhr: r,
           mean: (rec['rhr_60d_mean'] as num?)?.toDouble(),
           sd: (rec['rhr_60d_sd'] as num?)?.toDouble(),
@@ -936,18 +1835,214 @@ class ZenCorridorChart extends StatelessWidget {
         ),
       );
     }
-    return SizedBox(
-      height: height,
-      width: double.infinity,
-      child: CustomPaint(
-        painter: _CorridorPainter(
-          totalDays: slice.length,
-          points: pts,
-          corridorColor: p.good.withValues(alpha: 0.16),
-          dotColor: p.accent,
-          meanColor: p.good,
+    // Few nights is not a broken chart. Size the domain to a sensible minimum
+    // window (7 nights) and right-align the newest night to the last slot, the
+    // way ZenBarChart / ZenRangeBarChart do, so sparse data sits at "now".
+    final nightCount = pts.length;
+    final domainDays = math.max(7, nightCount);
+    final lastIdx = pts.last.idx;
+    final offsetIdx = [
+      for (final pt in pts) (domainDays - 1) - (lastIdx - pt.idx)
+    ];
+
+    // The SWC corridor (mean +/- SD) is drawn too, so it must be inside the
+    // scale or its dashed bounds paint outside the box.
+    final hrs = <double>[for (final pt in pts) pt.rhr];
+    for (final pt in pts) {
+      final mean = pt.mean;
+      if (mean != null) {
+        final sd = math.max(1.0, pt.sd ?? 1.5);
+        hrs..add(mean + sd)..add(mean - sd);
+      }
+    }
+    final axis = computeNiceTicks(
+      hrs.reduce(math.min) - 2,
+      hrs.reduce(math.max) + 2,
+    );
+    // Bind the domain to the drawn ticks so corridor bounds can never paint
+    // outside the plot box.
+    final minV = axis.ticks.isEmpty ? axis.min : axis.ticks.first;
+    final maxV = axis.ticks.isEmpty ? axis.max : axis.ticks.last;
+    final ticks = axis.ticks;
+    final sel = _selectedPtIdx != null
+        ? pts[_selectedPtIdx!.clamp(0, pts.length - 1)]
+        : pts.last;
+
+    void pick(double dx, double w, {bool toggle = false}) {
+      if (w <= 0) return;
+      final ratio = (dx / w).clamp(0.0, 1.0);
+      final targetDayIdx = ratio * (domainDays - 1);
+      var best = 0;
+      var bestDist = double.infinity;
+      for (var i = 0; i < offsetIdx.length; i++) {
+        final d = (offsetIdx[i] - targetDayIdx).abs();
+        if (d < bestDist) {
+          bestDist = d;
+          best = i;
+        }
+      }
+      if (toggle && _selectedPtIdx == best) {
+        setState(() => _selectedPtIdx = null);
+        return;
+      }
+      if (_selectedPtIdx != best) {
+        HapticFeedback.selectionClick();
+        setState(() => _selectedPtIdx = best);
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              '${sel.date} · ${sel.rhr.toStringAsFixed(1)} bpm',
+              style: AppType.numeric(
+                _selectedPtIdx != null ? p.textPrimary : p.textSecondary,
+                size: 11.5,
+                weight: 680,
+              ),
+            ),
+            const Spacer(),
+            if (sel.mean != null)
+              Text(
+                'SWC ${sel.mean!.toStringAsFixed(1)} ± ${(sel.sd ?? 1.5).toStringAsFixed(1)}',
+                style: AppType.numeric(p.textMuted, size: 10.5, weight: 560),
+              ),
+          ],
         ),
-      ),
+        const SizedBox(height: 6),
+        LayoutBuilder(
+          builder: (_, box) {
+            const yAxisW = 30.0;
+            final availW = math.max(120.0, box.maxWidth - yAxisW);
+            const dayPx = 10.0;
+            final scrollable = domainDays * dayPx > availW;
+            final canvasW = scrollable
+                ? math.min(4096.0, domainDays * dayPx)
+                : availW;
+
+            String shortDate(String ymd) {
+              final parts = ymd.split('-');
+              return parts.length == 3 ? '${parts[1]}/${parts[2]}' : ymd;
+            }
+
+            final xLabels = <String>[for (final pt in pts) shortDate(pt.date)];
+
+            double xForSlot(int idx) =>
+                6 + (domainDays <= 1 ? 0 : (idx / (domainDays - 1)) * (canvasW - 12));
+
+            final plot = SizedBox(
+              width: canvasW,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    height: widget.height,
+                    width: canvasW,
+                    // Nothing may paint outside the plot box: a nice tick above
+                    // maxY used to draw its dashed line through the card title.
+                    child: ClipRect(
+                      child: CustomPaint(
+                        painter: _CorridorPainter(
+                          totalDays: domainDays,
+                          points: [
+                            for (var i = 0; i < pts.length; i++)
+                              (
+                                idx: offsetIdx[i],
+                                rhr: pts[i].rhr,
+                                mean: pts[i].mean,
+                                sd: pts[i].sd
+                              )
+                          ],
+                          selectedPtIdx: _selectedPtIdx,
+                          corridorColor: p.good.withValues(alpha: 0.16),
+                          dotColor: p.accent,
+                          meanColor: p.good,
+                          crosshairColor: p.textPrimary.withValues(alpha: 0.55),
+                          ticks: ticks,
+                          minY: minV,
+                          maxY: maxV,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  SizedBox(
+                    height: 14,
+                    width: canvasW,
+                    child: Stack(
+                      children: [
+                        for (var i = 0; i < xLabels.length; i++)
+                          Positioned(
+                            left: xForSlot(offsetIdx[i]) - 20,
+                            width: 40,
+                            top: 0,
+                            child: Text(
+                              xLabels[i],
+                              textAlign: TextAlign.center,
+                              style: AppType.numeric(p.textMuted,
+                                  size: 9.5, weight: 540),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+
+            final interactive = scrollable
+                ? GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (d) => pick(d.localPosition.dx, canvasW, toggle: true),
+                    onLongPressStart: (d) => pick(d.localPosition.dx, canvasW),
+                    onLongPressMoveUpdate: (d) => pick(d.localPosition.dx, canvasW),
+                    child: plot,
+                  )
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (d) => pick(d.localPosition.dx, canvasW, toggle: true),
+                    onHorizontalDragStart: (d) => pick(d.localPosition.dx, canvasW),
+                    onHorizontalDragUpdate: (d) => pick(d.localPosition.dx, canvasW),
+                    child: plot,
+                  );
+
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: yAxisW,
+                  height: widget.height,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 4, top: 6, bottom: 6),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        for (final t in ticks.reversed)
+                          Text('${t.round()}',
+                              style: AppType.numeric(p.textMuted,
+                                  size: 10, weight: 540)),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: scrollable
+                      ? SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          reverse: true,
+                          child: interactive,
+                        )
+                      : interactive,
+                ),
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 }
@@ -955,29 +2050,58 @@ class ZenCorridorChart extends StatelessWidget {
 class _CorridorPainter extends CustomPainter {
   final int totalDays;
   final List<({int idx, double rhr, double? mean, double? sd})> points;
+  final int? selectedPtIdx;
   final Color corridorColor;
   final Color dotColor;
   final Color meanColor;
+  final Color crosshairColor;
+  final List<double> ticks;
+  final double minY;
+  final double maxY;
 
   _CorridorPainter({
     required this.totalDays,
     required this.points,
+    this.selectedPtIdx,
     required this.corridorColor,
     required this.dotColor,
     required this.meanColor,
+    required this.crosshairColor,
+    required this.ticks,
+    required this.minY,
+    required this.maxY,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     if (points.isEmpty) return;
+    // Hard clip: no tick, corridor line or dot may paint outside the plot box
+    // (a nice tick above maxY used to strike through the card title).
+    canvas.clipRect(Offset.zero & size);
     final w = size.width;
     final h = size.height;
-    final hrs = points.map((p) => p.rhr).toList();
-    final minV = hrs.reduce(math.min) - 3;
-    final maxV = hrs.reduce(math.max) + 3;
-    final span = math.max(8.0, maxV - minV);
-    double xOf(int idx) => totalDays <= 1 ? w / 2 : (idx / (totalDays - 1)) * w;
+    // Shared domain with the pinned Y-axis; 6dp inner padding so the last dot
+    // and the corridor band never clip the canvas edge.
+    final minV = minY;
+    final maxV = maxY;
+    final span = math.max(1.0, maxV - minV);
+    const padX = 6.0;
+    final plotW = math.max(1.0, w - padX * 2);
+    double xOf(int idx) => totalDays <= 1
+        ? padX + plotW / 2
+        : padX + (idx / (totalDays - 1)) * plotW;
     double yOf(double v) => h - 8 - ((v - minV) / span) * (h - 16);
+
+    for (final t in ticks) {
+      if (t < minV - 0.001 || t > maxV + 0.001) continue;
+      final y = yOf(t);
+      final dash = Paint()
+        ..color = corridorColor.withValues(alpha: 1.0)
+        ..strokeWidth = 0.8;
+      for (var x = 0.0; x < w; x += 7) {
+        canvas.drawLine(Offset(x, y), Offset(math.min(x + 3.5, w), y), dash);
+      }
+    }
 
     final last = points.last;
     if (last.mean != null) {
@@ -1000,23 +2124,38 @@ class _CorridorPainter extends CustomPainter {
       final pt = Offset(xOf(points[i].idx), yOf(points[i].rhr));
       if (i == 0) line.moveTo(pt.dx, pt.dy);
       else line.lineTo(pt.dx, pt.dy);
-      canvas.drawCircle(pt, 3.2, Paint()..color = dotColor);
+      canvas.drawCircle(pt, selectedPtIdx == i ? 5.2 : 3.2, Paint()..color = dotColor);
+      if (selectedPtIdx == i) {
+        canvas.drawLine(
+          Offset(pt.dx, 0),
+          Offset(pt.dx, h),
+          Paint()
+            ..color = crosshairColor
+            ..strokeWidth = 1.3,
+        );
+        canvas.drawCircle(pt, 2.2, Paint()..color = Colors.white);
+      }
     }
     canvas.drawPath(
       line,
       Paint()
         ..color = dotColor.withValues(alpha: 0.65)
-        ..strokeWidth = 1.4
+        ..strokeWidth = 1.5
         ..style = PaintingStyle.stroke,
     );
   }
 
   @override
-  bool shouldRepaint(covariant _CorridorPainter old) => old.points != points;
+  bool shouldRepaint(covariant _CorridorPainter old) =>
+      old.points != points ||
+      old.selectedPtIdx != selectedPtIdx ||
+      old.minY != minY ||
+      old.maxY != maxY;
 }
 
-/// Sleep hypnogram with overnight HR curve overlaid across the same timeline.
-class ZenSleepHrChart extends StatelessWidget {
+/// Sleep hypnogram with overnight HR curve overlaid across the same timeline
+/// and interactive touch crosshair showing exact clock time, stage, and HR.
+class ZenSleepHrChart extends StatefulWidget {
   final List<({int timestampSec, String stage})> sleepSamples;
   final List<({int timestampSec, int hr})> hrSamples;
 
@@ -1027,33 +2166,125 @@ class ZenSleepHrChart extends StatelessWidget {
   });
 
   @override
+  State<ZenSleepHrChart> createState() => _ZenSleepHrChartState();
+}
+
+class _ZenSleepHrChartState extends State<ZenSleepHrChart> {
+  double? _scrubFrac;
+
+  String _clock(int sec) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(sec * 1000);
+    return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (sleepSamples.isEmpty) return const SizedBox.shrink();
-    final start = sleepSamples.first.timestampSec;
-    final end = sleepSamples.last.timestampSec;
+    final p = context.palette;
+    if (widget.sleepSamples.isEmpty) return const SizedBox.shrink();
+    final start = widget.sleepSamples.first.timestampSec;
+    final end = widget.sleepSamples.last.timestampSec;
     final span = math.max(1, end - start);
-    final overnightHr = hrSamples
+    final overnightHr = widget.hrSamples
         .where((s) => s.timestampSec >= start && s.timestampSec <= end && s.hr > 35)
         .toList();
 
-    return Stack(
+    String? readout;
+    if (_scrubFrac != null) {
+      final ts = start + (_scrubFrac! * span).round();
+      var stage = widget.sleepSamples.first.stage;
+      for (final s in widget.sleepSamples) {
+        if (s.timestampSec <= ts) stage = s.stage;
+      }
+      int? hr;
+      var bestDist = 600;
+      for (final h in overnightHr) {
+        final d = (h.timestampSec - ts).abs();
+        if (d < bestDist) {
+          bestDist = d;
+          hr = h.hr;
+        }
+      }
+      final stageLabel = stage.isEmpty
+          ? 'Sleep'
+          : '${stage[0].toUpperCase()}${stage.substring(1)}';
+      readout = '${_clock(ts)} · $stageLabel${hr != null ? ' · $hr bpm' : ''}';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ZenStageChart(samples: sleepSamples),
-        if (overnightHr.length >= 3)
-          Positioned.fill(
-            left: 42,
-            bottom: 18,
-            child: IgnorePointer(
-              child: CustomPaint(
-                painter: _OvernightHrPainter(
-                  samples: overnightHr,
-                  start: start,
-                  span: span,
-                  color: Brand.zoneTones[4].withValues(alpha: 0.85),
-                ),
-              ),
+        Row(
+          children: [
+            Text(
+              readout ?? 'Tap or drag across the night to inspect',
+              style: readout != null
+                  ? AppType.numeric(p.textPrimary, size: 12, weight: 700)
+                  : AppType.caption(p.textMuted, size: 11),
             ),
-          ),
+            const Spacer(),
+            if (overnightHr.length >= 3)
+              Text(
+                'HR ${overnightHr.map((e) => e.hr).reduce(math.min)}–${overnightHr.map((e) => e.hr).reduce(math.max)} bpm',
+                style: AppType.numeric(p.textMuted, size: 10.5, weight: 580),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        LayoutBuilder(
+          builder: (_, box) {
+            const leftOffset = 42.0;
+            final plotW = math.max(40.0, box.maxWidth - leftOffset);
+            void update(double dx, {bool toggle = false}) {
+              final f = ((dx - leftOffset) / plotW).clamp(0.0, 1.0);
+              if (toggle && _scrubFrac != null && (_scrubFrac! - f).abs() < 0.03) {
+                setState(() => _scrubFrac = null);
+                return;
+              }
+              setState(() => _scrubFrac = f);
+            }
+
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (d) => update(d.localPosition.dx, toggle: true),
+              onHorizontalDragStart: (d) => update(d.localPosition.dx),
+              onHorizontalDragUpdate: (d) => update(d.localPosition.dx),
+              child: Stack(
+                children: [
+                  ZenStageChart(samples: widget.sleepSamples),
+                  if (overnightHr.length >= 3)
+                    Positioned.fill(
+                      left: leftOffset,
+                      bottom: 18,
+                      child: IgnorePointer(
+                        child: CustomPaint(
+                          painter: _OvernightHrPainter(
+                            samples: overnightHr,
+                            start: start,
+                            span: span,
+                            color: Brand.zoneTones[4].withValues(alpha: 0.85),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_scrubFrac != null)
+                    Positioned.fill(
+                      left: leftOffset,
+                      bottom: 18,
+                      child: IgnorePointer(
+                        child: CustomPaint(
+                          painter: _SimpleGridPainter(
+                            gridColor: Colors.transparent,
+                            crosshairX: _scrubFrac! * plotW,
+                            crosshairColor: p.textPrimary.withValues(alpha: 0.7),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
       ],
     );
   }
@@ -1099,9 +2330,10 @@ class _OvernightHrPainter extends CustomPainter {
   bool shouldRepaint(covariant _OvernightHrPainter old) => old.samples != samples;
 }
 
-/// Horizontally scrollable bar chart with a PINNED left Y-axis so scale labels
-/// never disappear while scrolling through 52 weeks / 12 months / years.
-class ZenScrollableBarChart extends StatelessWidget {
+/// Horizontally scrollable bar chart with a PINNED left Y-axis and sticky
+/// tap / long-press crosshair readout so scale labels and exact values are
+/// always legible while scrolling through 52 weeks / 12 months / years.
+class ZenScrollableBarChart extends StatefulWidget {
   final List<({String label, double value})> bars;
   final double height;
   final Color color;
@@ -1112,14 +2344,34 @@ class ZenScrollableBarChart extends StatelessWidget {
     super.key,
     required this.bars,
     required this.color,
-    this.height = 128,
+    this.height = 175,
     this.unit = 'km',
-    this.barSlotWidth = 38,
+    this.barSlotWidth = 42,
   });
+
+  @override
+  State<ZenScrollableBarChart> createState() => _ZenScrollableBarChartState();
+}
+
+class _ZenScrollableBarChartState extends State<ZenScrollableBarChart> {
+  int? _selected;
+
+  void _pick(int i, {bool toggle = false}) {
+    final c = i.clamp(0, widget.bars.length - 1);
+    if (toggle && _selected == c) {
+      setState(() => _selected = null);
+      return;
+    }
+    if (_selected != c) {
+      HapticFeedback.selectionClick();
+      setState(() => _selected = c);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final bars = widget.bars;
     if (bars.isEmpty) {
       return SizedBox(
         height: 48,
@@ -1131,110 +2383,255 @@ class ZenScrollableBarChart extends StatelessWidget {
     }
     final maxV = math.max(
         1.0, bars.map((b) => b.value).reduce((a, b) => a > b ? a : b));
-    final midV = maxV / 2;
+    final axis = computeNiceTicks(0, maxV, zeroBased: true);
+    final top = axis.max <= 0 ? 1.0 : axis.max;
+    var peakIdx = 0;
+    for (var i = 1; i < bars.length; i++) {
+      if (bars[i].value > bars[peakIdx].value) peakIdx = i;
+    }
+    final total = bars.fold<double>(0, (s, b) => s + b.value);
+    final nonZero = [for (final b in bars) if (b.value > 0) b.value];
+    final avg = nonZero.isEmpty ? 0.0 : total / nonZero.length;
+    final sel = _selected != null ? _selected!.clamp(0, bars.length - 1) : null;
 
-    return SizedBox(
-      height: height,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Pinned left Y-axis
-          SizedBox(
-            width: 36,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 20, top: 4),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text('${maxV.round()}$unit',
-                      style: AppType.numeric(p.textMuted, size: 9.5, weight: 560)),
-                  Text('${midV.round()}',
-                      style: AppType.numeric(p.textMuted, size: 9.5, weight: 520)),
-                  Text('0',
-                      style: AppType.numeric(p.textMuted, size: 9.5, weight: 520)),
-                ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            if (sel != null) ...[
+              Container(
+                width: 6,
+                height: 6,
+                margin: const EdgeInsets.only(right: 6),
+                decoration:
+                    BoxDecoration(color: widget.color, shape: BoxShape.circle),
               ),
+              Text(bars[sel].label,
+                  style: AppType.caption(p.textPrimary, size: 11.5)),
+              const SizedBox(width: 8),
+              Text(
+                '${bars[sel].value.toStringAsFixed(1)} ${widget.unit}',
+                style: AppType.numeric(p.textPrimary, size: 13.5, weight: 700),
+              ),
+            ] else ...[
+              Text(
+                'Total ${total.toStringAsFixed(1)} ${widget.unit}',
+                style: AppType.numeric(p.textPrimary, size: 12.5, weight: 680),
+              ),
+            ],
+            const Spacer(),
+            Text(
+              'Avg ${avg.toStringAsFixed(1)} · Peak ${maxV.toStringAsFixed(1)} ${widget.unit}',
+              style: AppType.numeric(p.textMuted, size: 10.5, weight: 560),
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: ShaderMask(
-              shaderCallback: (bounds) => const LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [Colors.transparent, Colors.white, Colors.white],
-                stops: [0.0, 0.04, 1.0],
-              ).createShader(bounds),
-              blendMode: BlendMode.dstIn,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                reverse: true, // opens at the newest bar, scrolls smoothly left
-                padding: const EdgeInsets.only(left: 12),
-                child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (var i = 0; i < bars.length; i++)
-                    SizedBox(
-                      width: barSlotWidth,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          if (bars[i].value > 0)
-                            Text(
-                              bars[i].value >= 10
-                                  ? '${bars[i].value.round()}'
-                                  : bars[i].value.toStringAsFixed(1),
-                              style: AppType.numeric(p.textMuted,
-                                  size: 9.5, weight: 600),
-                            )
-                          else
-                            const SizedBox(height: 12),
-                          const SizedBox(height: 3),
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.bottomCenter,
-                              child: FractionallySizedBox(
-                                heightFactor:
-                                    (bars[i].value / maxV).clamp(0.03, 1.0),
-                                child: Container(
-                                  width: 22,
-                                  decoration: BoxDecoration(
-                                    color: i == bars.length - 1
-                                        ? color
-                                        : color.withValues(alpha: 0.45),
-                                    borderRadius: const BorderRadius.vertical(
-                                        top: Radius.circular(6)),
-                                  ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: widget.height,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Pinned left Y-axis with nice round ticks
+              SizedBox(
+                width: 38,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 22, top: 4),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (var tIdx = axis.ticks.length - 1; tIdx >= 0; tIdx--)
+                        Text(
+                          tIdx == axis.ticks.length - 1
+                              ? '${axis.ticks[tIdx].round()}${widget.unit}'
+                              : '${axis.ticks[tIdx].round()}',
+                          style: AppType.numeric(p.textMuted,
+                              size: 10, weight: 540),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (_, box) {
+                    final needsScroll =
+                        bars.length * widget.barSlotWidth > box.maxWidth;
+                    final contentW = bars.length * widget.barSlotWidth;
+                    final plotH = math.max(24.0, widget.height - 22);
+                    final content = GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: (d) => _pick(
+                          (d.localPosition.dx / widget.barSlotWidth).floor(),
+                          toggle: true),
+                      onLongPressStart: (d) => _pick(
+                          (d.localPosition.dx / widget.barSlotWidth).floor()),
+                      onLongPressMoveUpdate: (d) => _pick(
+                          (d.localPosition.dx / widget.barSlotWidth).floor()),
+                      child: SizedBox(
+                        width: contentW,
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              bottom: 22,
+                              child: CustomPaint(
+                                painter: _SimpleGridPainter(
+                                  gridColor: p.isDark
+                                      ? const Color(0x0FFFFFFF)
+                                      : p.cardBorder,
+                                  crosshairX: sel != null
+                                      ? (sel + 0.5) * widget.barSlotWidth
+                                      : null,
+                                  crosshairColor:
+                                      p.textPrimary.withValues(alpha: 0.5),
+                                  tickFracs: [
+                                    for (final t in axis.ticks)
+                                      (1.0 - (t / top)).clamp(0.0, 1.0),
+                                  ],
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            bars[i].label,
-                            maxLines: 1,
-                            overflow: TextOverflow.clip,
-                            style: AppType.caption(p.textMuted, size: 9.5),
-                          ),
-                        ],
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                for (var i = 0; i < bars.length; i++)
+                                  SizedBox(
+                                    width: widget.barSlotWidth,
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      children: [
+                                        SizedBox(
+                                          height: plotH,
+                                          child: Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.end,
+                                            children: [
+                                              // Label positioned 6dp directly above bar cap (omit < 1.0)
+                                              if (bars[i].value >= 1.0)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                          bottom: 5),
+                                                  child: Text(
+                                                    bars[i].value >= 10
+                                                        ? '${bars[i].value.round()}'
+                                                        : bars[i]
+                                                            .value
+                                                            .toStringAsFixed(1),
+                                                    style: AppType.numeric(
+                                                      i == sel ||
+                                                              i == peakIdx ||
+                                                              i ==
+                                                                  bars.length - 1
+                                                          ? p.textPrimary
+                                                          : p.textMuted,
+                                                      size: 9.5,
+                                                      weight: i == sel ||
+                                                              i == peakIdx
+                                                          ? 700
+                                                          : 560,
+                                                    ),
+                                                  ),
+                                                ),
+                                              Container(
+                                                height: bars[i].value <= 0
+                                                    ? 3
+                                                    : ((plotH - 20) *
+                                                            (bars[i].value /
+                                                                top))
+                                                        .clamp(4.0, plotH - 20),
+                                                width: 24,
+                                                decoration: BoxDecoration(
+                                                  color: () {
+                                                    final isHighlight =
+                                                        i == sel ||
+                                                            (sel == null &&
+                                                                (i == peakIdx ||
+                                                                    i ==
+                                                                        bars.length -
+                                                                            1));
+                                                    final dimmed =
+                                                        sel != null && sel != i;
+                                                    if (isHighlight) {
+                                                      return widget.color;
+                                                    }
+                                                    return p.isDark
+                                                        ? const Color(0xFF285955)
+                                                            .withValues(
+                                                                alpha: dimmed
+                                                                    ? 0.4
+                                                                    : 0.95)
+                                                        : widget.color
+                                                            .withValues(
+                                                                alpha: dimmed
+                                                                    ? 0.25
+                                                                    : 0.45);
+                                                  }(),
+                                                  borderRadius:
+                                                      const BorderRadius.vertical(
+                                                          top: Radius.circular(6)),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          bars[i].label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.clip,
+                                          style: AppType.numeric(
+                                            i == sel
+                                                ? p.textPrimary
+                                                : p.textMuted,
+                                            size: 9.5,
+                                            weight: i == sel ? 700 : 520,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                ],
+                    );
+                    if (!needsScroll) {
+                      return Align(alignment: Alignment.bottomLeft, child: content);
+                    }
+                    return ShaderMask(
+                      shaderCallback: (bounds) => const LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [Colors.transparent, Colors.white, Colors.white],
+                        stops: [0.0, 0.04, 1.0],
+                      ).createShader(bounds),
+                      blendMode: BlendMode.dstIn,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        reverse: true,
+                        padding: const EdgeInsets.only(left: 12),
+                        child: content,
+                      ),
+                    );
+                  },
+                ),
               ),
-            ),
-            ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
-/// Strava-style Day-of-Period (Day 1..N) Cumulative Volume Comparison Chart.
-/// Previous period renders full dashed line; current period caps at today (Day k)
-/// with exact delta computed at Day k.
-class ZenCumulativeChart extends StatelessWidget {
+/// Strava-style Day-of-Period (Day 1..N) Cumulative Volume Comparison Chart
+/// with touch/drag crosshair + scrollable interactive Weekly Total bars.
+class ZenCumulativeChart extends StatefulWidget {
   final CumulativeCurve curve;
   final List<({String label, double value})> weeklyTotals;
   final double height;
@@ -1243,32 +2640,65 @@ class ZenCumulativeChart extends StatelessWidget {
     super.key,
     required this.curve,
     this.weeklyTotals = const [],
-    this.height = 120,
+    this.height = 165,
   });
+
+  @override
+  State<ZenCumulativeChart> createState() => _ZenCumulativeChartState();
+}
+
+class _ZenCumulativeChartState extends State<ZenCumulativeChart> {
+  int? _dayIdx;
+  int? _weekIdx;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final ahead = curve.deltaKm >= 0;
+    final curve = widget.curve;
+    final weeklyTotals = widget.weeklyTotals;
+    final totalDays = math.max(curve.currentKm.length, curve.previousKm.length);
+    final selDay = _dayIdx != null && totalDays > 0
+        ? _dayIdx!.clamp(0, totalDays - 1)
+        : null;
+    final curVal = selDay != null && selDay < curve.currentKm.length
+        ? curve.currentKm[selDay]
+        : (curve.currentKm.isNotEmpty ? curve.currentKm.last : 0.0);
+    final prevVal = selDay != null && selDay < curve.previousKm.length
+        ? curve.previousKm[selDay]
+        : (curve.previousKm.isNotEmpty ? curve.previousKm.last : 0.0);
+    final deltaVal = selDay != null ? (curVal - prevVal) : curve.deltaKm;
+    final ahead = deltaVal >= 0;
+
     final nonZeroWeeks = weeklyTotals.where((w) => w.value > 0).toList();
     final peakWeek = nonZeroWeeks.isEmpty
         ? null
         : nonZeroWeeks.reduce((a, b) => a.value >= b.value ? a : b);
     final totalWeeklyKm =
         weeklyTotals.fold<double>(0, (sum, w) => sum + w.value);
+    final selWeek = _weekIdx != null && weeklyTotals.isNotEmpty
+        ? _weekIdx!.clamp(0, weeklyTotals.length - 1)
+        : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Text(
-              'Cumulative (${curve.currentLabel} vs ${curve.previousLabel})',
-              style: AppType.label(p.textMuted, size: 11.5),
+            Flexible(
+              child: Text(
+                selDay != null
+                    ? 'Day ${selDay + 1} · ${curVal.toStringAsFixed(1)} vs ${prevVal.toStringAsFixed(1)} km'
+                    : 'Cumulative (${curve.currentLabel} vs ${curve.previousLabel})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: selDay != null
+                    ? AppType.numeric(p.textPrimary, size: 12, weight: 700)
+                    : AppType.label(p.textMuted, size: 11.5),
+              ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
             Text(
-              '${ahead ? '+' : ''}${curve.deltaKm.toStringAsFixed(1)} km',
+              '${ahead ? '+' : ''}${deltaVal.toStringAsFixed(1)} km',
               style: AppType.numeric(
                 ahead ? p.good : p.highlight,
                 size: 12,
@@ -1278,27 +2708,68 @@ class ZenCumulativeChart extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 8),
-        SizedBox(
-          height: height,
-          width: double.infinity,
-          child: CustomPaint(
-            painter: _CumulativePainter(
-              currentKm: curve.currentKm,
-              previousKm: curve.previousKm,
-              curColor: p.accent,
-              fillColor: p.accent.withValues(alpha: p.isDark ? 0.18 : 0.12),
-              prevColor: p.textMuted.withValues(alpha: 0.55),
-              gridColor: p.textMuted.withValues(alpha: 0.14),
-            ),
-          ),
+        LayoutBuilder(
+          builder: (_, box) {
+            void scrub(double dx, {bool toggle = false}) {
+              if (totalDays < 2 || box.maxWidth <= 0) return;
+              final i =
+                  ((dx / box.maxWidth).clamp(0.0, 1.0) * (totalDays - 1)).round();
+              if (toggle && _dayIdx == i) {
+                setState(() => _dayIdx = null);
+                return;
+              }
+              if (_dayIdx != i) {
+                HapticFeedback.selectionClick();
+                setState(() => _dayIdx = i);
+              }
+            }
+
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (d) => scrub(d.localPosition.dx, toggle: true),
+              onHorizontalDragStart: (d) => scrub(d.localPosition.dx),
+              onHorizontalDragUpdate: (d) => scrub(d.localPosition.dx),
+              child: SizedBox(
+                height: widget.height,
+                width: double.infinity,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CustomPaint(
+                      painter: _CumulativePainter(
+                        currentKm: curve.currentKm,
+                        previousKm: curve.previousKm,
+                        curColor: p.accent,
+                        fillColor: p.accent.withValues(alpha: p.isDark ? 0.18 : 0.12),
+                        prevColor: p.textMuted.withValues(alpha: 0.55),
+                        gridColor: p.textMuted.withValues(alpha: 0.14),
+                      ),
+                    ),
+                    if (selDay != null && totalDays > 1)
+                      CustomPaint(
+                        painter: _SimpleGridPainter(
+                          gridColor: Colors.transparent,
+                          crosshairX: (selDay / (totalDays - 1)) * box.maxWidth,
+                          crosshairColor: p.textPrimary.withValues(alpha: 0.65),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
         if (weeklyTotals.isNotEmpty) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           Row(
             children: [
               Text(
-                'Weekly total (${weeklyTotals.length}w)',
-                style: AppType.label(p.textMuted, size: 11.5),
+                selWeek != null
+                    ? '${weeklyTotals[selWeek].label} · ${weeklyTotals[selWeek].value.toStringAsFixed(1)} km'
+                    : 'Weekly total (${weeklyTotals.length}w)',
+                style: selWeek != null
+                    ? AppType.numeric(p.textPrimary, size: 12, weight: 700)
+                    : AppType.label(p.textMuted, size: 11.5),
               ),
               const Spacer(),
               Text(
@@ -1309,17 +2780,75 @@ class ZenCumulativeChart extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          SizedBox(
-            height: 54,
-            width: double.infinity,
-            child: CustomPaint(
-              painter: _WeeklyTotalMiniPainter(
-                bars: weeklyTotals,
-                barColor: p.chartPace,
-                latestColor: p.accent,
-                gridColor: p.textMuted.withValues(alpha: 0.14),
-              ),
-            ),
+          LayoutBuilder(
+            builder: (_, box) {
+              const slotW = 28.0;
+              final scrollable = weeklyTotals.length * slotW > box.maxWidth;
+              final w = scrollable ? weeklyTotals.length * slotW : box.maxWidth;
+              final actualSlot = w / weeklyTotals.length;
+
+              void pickW(double dx, {bool toggle = false}) {
+                final i = (dx / actualSlot).floor().clamp(0, weeklyTotals.length - 1);
+                if (toggle && _weekIdx == i) {
+                  setState(() => _weekIdx = null);
+                  return;
+                }
+                if (_weekIdx != i) {
+                  HapticFeedback.selectionClick();
+                  setState(() => _weekIdx = i);
+                }
+              }
+
+              final mini = SizedBox(
+                height: 76,
+                width: w,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    CustomPaint(
+                      painter: _WeeklyTotalMiniPainter(
+                        bars: weeklyTotals,
+                        barColor: p.chartPace,
+                        latestColor: p.accent,
+                        gridColor: p.textMuted.withValues(alpha: 0.14),
+                      ),
+                    ),
+                    if (selWeek != null)
+                      CustomPaint(
+                        painter: _SimpleGridPainter(
+                          gridColor: Colors.transparent,
+                          crosshairX: (selWeek + 0.5) * actualSlot,
+                          crosshairColor: p.textPrimary.withValues(alpha: 0.6),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+
+              final gesture = scrollable
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: (d) => pickW(d.localPosition.dx, toggle: true),
+                      onLongPressStart: (d) => pickW(d.localPosition.dx),
+                      onLongPressMoveUpdate: (d) => pickW(d.localPosition.dx),
+                      child: mini,
+                    )
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: (d) => pickW(d.localPosition.dx, toggle: true),
+                      onHorizontalDragStart: (d) => pickW(d.localPosition.dx),
+                      onHorizontalDragUpdate: (d) => pickW(d.localPosition.dx),
+                      child: mini,
+                    );
+
+              return scrollable
+                  ? SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      reverse: true,
+                      child: gesture,
+                    )
+                  : gesture;
+            },
           ),
         ],
       ],

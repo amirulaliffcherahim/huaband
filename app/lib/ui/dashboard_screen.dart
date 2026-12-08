@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:huawei_protocol/huawei_protocol.dart';
 
@@ -47,6 +49,8 @@ class DashboardScreen extends StatelessWidget {
     final peakClock = peakIndex < stepClock.length ? stepClock[peakIndex] : '';
     final hr = recentHr(controller);
     final spo2 = recentSpo2(controller);
+    final lastHr = latestHrReading(controller);
+    final lastSpo2 = latestSpo2Reading(controller);
     final stress = recentStress(controller);
     final hrv = recentHrv(controller);
     final sleep = sleepStages(controller);
@@ -54,6 +58,7 @@ class DashboardScreen extends StatelessWidget {
     final sleepEfficiency =
         (analytics?.baselines['sleepEfficiency'] as num?)?.toInt();
     final now = DateTime.now();
+    final bottomClear = 64.0 + MediaQuery.paddingOf(context).bottom + 36.0;
 
     void open(HealthMetric m) => Navigator.of(context).push(
           MaterialPageRoute(
@@ -62,6 +67,9 @@ class DashboardScreen extends StatelessWidget {
         );
 
     return RefreshIndicator(
+      color: p.accent,
+      edgeOffset: 0,
+      displacement: 12,
       onRefresh: () async {
         if (controller.stage == HandshakeStage.connected) {
           await controller.syncNow();
@@ -69,10 +77,9 @@ class DashboardScreen extends StatelessWidget {
           await controller.refreshFromServer();
         }
       },
-      color: p.accent,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
+        padding: EdgeInsets.fromLTRB(16, 0, 16, bottomClear),
         children: [
           ZenHeader(
             'Data',
@@ -99,9 +106,17 @@ class DashboardScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Steps & daily activity',
-                    style: AppType.cardTitle(p.textPrimary)),
-                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Text('Steps & daily activity',
+                        style: AppType.cardTitle(p.textPrimary)),
+                    const Spacer(),
+                    if (steps.steps == 0 &&
+                        (analytics?.daily.isNotEmpty ?? false))
+                      ZenBadge('7D', color: p.accent),
+                  ],
+                ),
+                const SizedBox(height: 12),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -115,29 +130,61 @@ class DashboardScreen extends StatelessWidget {
                     ZenStat('${steps.kcal}', 'kcal'),
                   ],
                 ),
-                const SizedBox(height: 16),
-                ZenChart(
-                  values: stepSeries,
-                  labels: stepClock,
-                  height: 92,
-                  zeroBased: true,
-                  format: (v) => '$v steps',
-                  emptyLabel: 'No step readings yet today',
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Text('Today\'s trend',
-                        style: AppType.caption(p.textMuted, size: 11.5)),
-                    const Spacer(),
-                    Text(
-                      peakSteps > 0
-                          ? 'Peak ${grouped(peakSteps)} · $peakClock'
-                          : 'Tap to explore',
-                      style: AppType.caption(p.textMuted, size: 11.5),
+                const SizedBox(height: 14),
+                if (steps.steps == 0 &&
+                    (analytics?.daily.isNotEmpty ?? false)) ...[
+                  ZenBarChart(
+                    bars: () {
+                      final byDay = {
+                        for (final d in analytics!.daily) '${d['day']}': d
+                      };
+                      final anchor = DateTime.tryParse(
+                              '${analytics.daily.last['day']}') ??
+                          DateTime.now();
+                      final start = DateTime(anchor.year, anchor.month, anchor.day)
+                          .subtract(const Duration(days: 6));
+                      return [
+                        for (var i = 0; i < 7; i++)
+                          () {
+                            final dt = start.add(Duration(days: i));
+                            final ymd =
+                                '${dt.year.toString().padLeft(4, '0')}-'
+                                '${dt.month.toString().padLeft(2, '0')}-'
+                                '${dt.day.toString().padLeft(2, '0')}';
+                            return (
+                              label:
+                                  '${dt.month.toString().padLeft(2, '0')}/${dt.day.toString().padLeft(2, '0')}',
+                              value: (byDay[ymd]?['steps'] as num?)?.toInt() ?? 0,
+                            );
+                          }(),
+                      ];
+                    }(),
+                    height: 144,
+                    color: p.accent,
+                    format: (v) => grouped(v),
+                  ),
+                ] else ...[
+                  ZenChart(
+                    values: stepSeries,
+                    labels: stepClock,
+                    height: 152,
+                    scrollable: true,
+                    pointWidth: 18,
+                    zeroBased: true,
+                    format: (v) => '$v steps',
+                    emptyLabel: 'No step readings yet today',
+                  ),
+                  if (peakSteps > 0) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        'Peak ${grouped(peakSteps)} · $peakClock',
+                        style: AppType.caption(p.textMuted, size: 11.5),
+                      ),
                     ),
                   ],
-                ),
+                ],
               ],
             ),
           ),
@@ -147,6 +194,13 @@ class DashboardScreen extends StatelessWidget {
           if (analytics != null)
             ZenCard(
               padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+              heroGlow: analytics.readinessScore == null
+                  ? null
+                  : (analytics.readinessScore! < 50
+                      ? p.highlight
+                      : analytics.readinessScore! >= 75
+                          ? p.good
+                          : p.accent),
               child: _ReadinessBody(analytics: analytics),
             ),
           if (analytics != null) const SizedBox(height: 14),
@@ -218,13 +272,16 @@ class DashboardScreen extends StatelessWidget {
           const SizedBox(height: 14),
 
           // ── Vitals now ─────────────────────────────────────────────────
-          ZenSectionHeader('Vitals', subtitle: 'Now'),
+          ZenSectionHeader('Vitals', subtitle: 'Latest & range'),
           ZenGroup(
             children: [
               _MetricRow(
                 icon: Icons.favorite_border_rounded,
                 label: 'Heart rate',
-                value: hr.isEmpty ? null : '${hr.last}',
+                subtitle: lastHr != null
+                    ? '${lastHr.whenLabel}${hr.length >= 2 ? ' · ${hr.reduce((a, b) => a < b ? a : b)}–${hr.reduce((a, b) => a > b ? a : b)} bpm' : ''}'
+                    : null,
+                value: lastHr == null ? null : '${lastHr.value}',
                 unit: 'bpm',
                 series: hr,
                 onTap: () => open(HealthMetric.heartRate),
@@ -232,7 +289,10 @@ class DashboardScreen extends StatelessWidget {
               _MetricRow(
                 icon: Icons.water_drop_outlined,
                 label: 'Blood oxygen',
-                value: spo2.isEmpty ? null : '${spo2.last}',
+                subtitle: lastSpo2 != null
+                    ? '${lastSpo2.whenLabel}${spo2.length >= 2 ? ' · Nadir ${spo2.reduce((a, b) => a < b ? a : b)}%' : ''}'
+                    : null,
+                value: lastSpo2 == null ? null : '${lastSpo2.value}',
                 unit: '%',
                 series: spo2,
                 onTap: () => open(HealthMetric.spo2),
@@ -240,6 +300,9 @@ class DashboardScreen extends StatelessWidget {
               _MetricRow(
                 icon: Icons.bolt_outlined,
                 label: 'Stress',
+                subtitle: stress.length >= 2
+                    ? '${stress.reduce((a, b) => a < b ? a : b)}–${stress.reduce((a, b) => a > b ? a : b)} · avg ${(stress.reduce((a, b) => a + b) / stress.length).round()}'
+                    : null,
                 value: stress.isEmpty ? null : '${stress.last}',
                 unit: '',
                 series: stress,
@@ -248,6 +311,9 @@ class DashboardScreen extends StatelessWidget {
               _MetricRow(
                 icon: Icons.timeline_rounded,
                 label: 'HRV',
+                subtitle: hrv.length >= 2
+                    ? '${hrv.reduce((a, b) => a < b ? a : b)}–${hrv.reduce((a, b) => a > b ? a : b)} ms · avg ${(hrv.reduce((a, b) => a + b) / hrv.length).round()}'
+                    : null,
                 value: hrv.isEmpty ? null : '${hrv.last}',
                 unit: 'ms',
                 series: hrv,
@@ -306,10 +372,23 @@ class DashboardScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 10),
                     ZenPmcChart(series: controller.pmcSnapshot!.series),
-                    const SizedBox(height: 16),
-                    Text('Nocturnal RHR corridor (60d SWC)',
-                        style: AppType.label(p.textMuted, size: 11.5)),
-                    const SizedBox(height: 8),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              ZenCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text('Nocturnal RHR corridor',
+                            style: AppType.cardTitle(p.textPrimary)),
+                        const Spacer(),
+                        ZenBadge('60d SWC', color: p.good),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
                     ZenCorridorChart(series: controller.pmcSnapshot!.series),
                   ],
                 ),
@@ -346,12 +425,15 @@ class DashboardScreen extends StatelessWidget {
                 ),
               ),
             ],
+            _PeriodComparisonCard(analytics: analytics),
+            const SizedBox(height: 14),
             _PhysiologyCard(analytics: analytics, controller: controller),
             const SizedBox(height: 14),
-            _PredictionsCard(analytics: analytics),
+            _PredictionsCard(analytics: analytics, controller: controller),
             const SizedBox(height: 14),
             _EventsCard(
               analytics: analytics,
+              controller: controller,
               onAdd: () => _openAddEvent(context),
               onDelete: controller.deleteEvent,
             ),
@@ -491,18 +573,67 @@ class _ReadinessBody extends StatelessWidget {
             'Wear the band overnight to unlock readiness.',
             style: AppType.body(p.textMuted, size: 13),
           )
-        else
+        else ...[
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              ZenHero('$s', size: 38),
+              ZenHero('$s', size: 42),
               const SizedBox(width: 6),
               Padding(
-                padding: const EdgeInsets.only(bottom: 5),
+                padding: const EdgeInsets.only(bottom: 6),
                 child: Text('of 100', style: AppType.caption(p.textMuted)),
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          // Horizontal gradient score bar (0 -> 100) with glowing indicator dot
+          LayoutBuilder(
+            builder: (_, box) {
+              final frac = (s / 100.0).clamp(0.0, 1.0);
+              final dotX = (frac * box.maxWidth).clamp(7.0, math.max(7.0, box.maxWidth - 7.0));
+              return SizedBox(
+                height: 16,
+                child: Stack(
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    Container(
+                      height: 6,
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(999),
+                        gradient: const LinearGradient(
+                          colors: [
+                            Brand.coralDark,
+                            Brand.goldDark,
+                            Brand.tealDark,
+                          ],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: dotX - 7,
+                      child: Container(
+                        width: 14,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          color: p.card,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          boxShadow: [
+                            BoxShadow(
+                              color: tone.withValues(alpha: 0.55),
+                              blurRadius: 8,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
         const SizedBox(height: 14),
         for (final c in analytics.components.take(4))
           _ImpactRow(name: c.name, detail: c.detail, impact: c.impact),
@@ -723,9 +854,12 @@ class _MetricRow extends StatelessWidget {
   final List<int> series;
   final VoidCallback onTap;
 
+  final String? subtitle;
+
   const _MetricRow({
     required this.icon,
     required this.label,
+    this.subtitle,
     required this.value,
     required this.unit,
     required this.series,
@@ -743,11 +877,25 @@ class _MetricRow extends StatelessWidget {
           children: [
             Icon(icon, size: 19, color: p.textSecondary),
             const SizedBox(width: 12),
-            Text(label, style: AppType.rowTitle(p.textPrimary)),
-            const Spacer(),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: AppType.rowTitle(p.textPrimary)),
+                  if (subtitle != null)
+                    Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.numeric(p.textMuted, size: 10.5, weight: 540),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
             SizedBox(
-              width: 54,
-              height: 20,
+              width: 58,
+              height: 22,
               child: ZenSparkline(values: series, color: p.textMuted),
             ),
             const SizedBox(width: 12),
@@ -772,6 +920,132 @@ class _MetricRow extends StatelessWidget {
   }
 }
 
+/// Apple Health-style Highlights comparison capsules (7-day vs 28-day baseline).
+class _PeriodComparisonCard extends StatelessWidget {
+  final HealthAnalytics analytics;
+  const _PeriodComparisonCard({required this.analytics});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final b = analytics.baselines;
+    final s7 = (b['avgSteps7d'] as num?)?.toDouble();
+    final s28 = (b['avgSteps28d'] as num?)?.toDouble();
+    final rhr7 = (b['rhr7d'] as num?)?.toDouble();
+    final rhr28 = (b['rhr28d'] as num?)?.toDouble();
+    if (s7 == null && rhr7 == null) return const SizedBox.shrink();
+
+    Widget pair(
+      String title,
+      double cur,
+      double base,
+      String unit,
+      Color accent, {
+      bool lowerIsBetter = false,
+    }) {
+      final top = (cur > base ? cur : base) * 1.18;
+      final safeTop = top <= 0 ? 1.0 : top;
+      final diff = cur - base;
+      final good = lowerIsBetter ? diff <= 0 : diff >= 0;
+      final pct = base > 0 ? ((diff / base) * 100).round() : 0;
+      final isSteady = pct == 0;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(title, style: AppType.label(p.textSecondary, size: 12)),
+              const Spacer(),
+              if (base > 0)
+                ZenBadge(
+                  isSteady ? 'Steady · 0%' : '${diff >= 0 ? '+' : ''}$pct% vs 28d',
+                  color: isSteady ? p.textMuted : (good ? p.good : p.highlight),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _capsule(context, 'Last 7d', cur, safeTop, unit, accent, true),
+          const SizedBox(height: 6),
+          _capsule(context, '28d avg', base, safeTop, unit, p.textMuted, false),
+        ],
+      );
+    }
+
+    return ZenCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Highlights · 7d vs 28d',
+              style: AppType.cardTitle(p.textPrimary)),
+          const SizedBox(height: 12),
+          if (s7 != null && s28 != null && (s7 > 0 || s28 > 0))
+            pair('Daily steps', s7, s28, 'steps/d', p.accent),
+          if (s7 != null &&
+              s28 != null &&
+              (s7 > 0 || s28 > 0) &&
+              rhr7 != null &&
+              rhr28 != null)
+            const SizedBox(height: 16),
+          if (rhr7 != null && rhr28 != null)
+            pair('Resting HR', rhr7, rhr28, 'bpm', Brand.skyDark,
+                lowerIsBetter: true),
+        ],
+      ),
+    );
+  }
+
+  Widget _capsule(
+    BuildContext context,
+    String label,
+    double value,
+    double maxVal,
+    String unit,
+    Color color,
+    bool primary,
+  ) {
+    final p = context.palette;
+    final frac = (value / maxVal).clamp(0.08, 0.92);
+    return Row(
+      children: [
+        SizedBox(
+          width: 54,
+          child: Text(label, style: AppType.caption(p.textMuted, size: 11)),
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (_, box) => Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                width: box.maxWidth * frac,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: primary ? color : p.fill,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        SizedBox(
+          width: 84,
+          child: Text(
+            '${grouped(value.round())} $unit',
+            textAlign: TextAlign.right,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppType.numeric(
+              primary ? p.textPrimary : p.textMuted,
+              size: 11.5,
+              weight: primary ? 700 : 560,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _PhysiologyCard extends StatelessWidget {
   final HealthAnalytics analytics;
   final BandController controller;
@@ -789,19 +1063,22 @@ class _PhysiologyCard extends StatelessWidget {
       );
     }
 
-    final zones = [
-      for (final v in (ph['karvonenZones'] as List?) ?? const [])
-        (v as num).toInt(),
-    ];
+    final form = unifiedRunningForm(controller);
+    final zones = controller.hrZones.length == 6
+        ? controller.hrZones
+        : [
+            for (final v in (ph['karvonenZones'] as List?) ?? const [])
+              (v as num).toInt(),
+          ];
     final zoneMinutes =
         (ph['zoneMinutes'] as Map?)?.cast<String, dynamic>() ?? const {};
     final minutes = [
       for (final k in const ['z1', 'z2', 'z3', 'z4', 'z5'])
         (zoneMinutes[k] as num?)?.toInt() ?? 0,
     ];
-    final formLabel = '${ph['formLabel'] ?? 'Optimal'}';
-    final fatigued = formLabel.toLowerCase() == 'fatigued' ||
-        ((ph['tsb'] as num?)?.toInt() ?? 0) < -20;
+    final fatigued =
+        form.formLabel.toLowerCase() == 'fatigued' || form.tsb < -10;
+    final hrMax = zones.length == 6 ? zones.last : (ph['hrMax'] ?? '—');
 
     return ZenCard(
       child: Column(
@@ -810,11 +1087,18 @@ class _PhysiologyCard extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Text('VO2 max & form',
-                    style: AppType.cardTitle(p.textPrimary)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('VO2 max & form',
+                        style: AppType.cardTitle(p.textPrimary)),
+                    Text(form.sourceLabel,
+                        style: AppType.caption(p.textMuted, size: 11)),
+                  ],
+                ),
               ),
               ZenBadge(
-                '$formLabel · TSB ${ph['tsb'] ?? 0}',
+                '${form.formLabel} · TSB ${form.tsb}',
                 color: fatigued ? p.highlight : p.accent,
               ),
             ],
@@ -823,11 +1107,15 @@ class _PhysiologyCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              ZenHero('${ph['vo2Max'] ?? '—'}', unit: 'ml/kg/min', size: 36),
+              ZenHero(
+                form.vo2 == null ? '—' : form.vo2!.toStringAsFixed(1),
+                unit: form.vo2Unit,
+                size: 36,
+              ),
               const Spacer(),
               ZenStat('${ph['rhr'] ?? '—'}', 'resting'),
               const SizedBox(width: 14),
-              ZenStat('${ph['hrMax'] ?? '—'}', 'max'),
+              ZenStat('$hrMax', 'max'),
             ],
           ),
           const SizedBox(height: 14),
@@ -835,15 +1123,19 @@ class _PhysiologyCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
               color: p.fill,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(14),
             ),
             child: Row(
               children: [
-                Expanded(child: ZenStat('${ph['atl7d'] ?? 0}', 'ATL 7d', align: CrossAxisAlignment.start)),
-                Expanded(child: ZenStat('${ph['ctl28d'] ?? 0}', 'CTL 28d', align: CrossAxisAlignment.start)),
+                Expanded(
+                    child: ZenStat('${form.atl}', 'ATL 7d',
+                        align: CrossAxisAlignment.start)),
+                Expanded(
+                    child: ZenStat('${form.ctl}', 'CTL 28d',
+                        align: CrossAxisAlignment.start)),
                 Expanded(
                   child: ZenStat(
-                    '${ph['tsb'] ?? 0}',
+                    '${form.tsb}',
                     'TSB',
                     align: CrossAxisAlignment.start,
                     valueColor: fatigued ? p.highlight : p.textPrimary,
@@ -972,13 +1264,16 @@ class _PhysiologyCard extends StatelessWidget {
 
 class _PredictionsCard extends StatelessWidget {
   final HealthAnalytics analytics;
-  const _PredictionsCard({required this.analytics});
+  final BandController controller;
+  const _PredictionsCard({required this.analytics, required this.controller});
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final pr = analytics.predictions;
-    if (pr.isEmpty) return const SizedBox.shrink();
+    final form = unifiedRunningForm(controller);
+    if (form.p5k == null && form.p10k == null && form.p21k == null) {
+      return const SizedBox.shrink();
+    }
     return ZenCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -989,16 +1284,16 @@ class _PredictionsCard extends StatelessWidget {
                 child: Text('Race predictions',
                     style: AppType.cardTitle(p.textPrimary)),
               ),
-              Text('Riegel · VO2',
+              Text(form.sourceLabel,
                   style: AppType.caption(p.textMuted, size: 11.5)),
             ],
           ),
           const SizedBox(height: 16),
           Row(
             children: [
-              Expanded(child: _tile(context, '5K', '${pr['t5k'] ?? '—'}')),
-              Expanded(child: _tile(context, '10K', '${pr['t10k'] ?? '—'}')),
-              Expanded(child: _tile(context, '21.1K', '${pr['tHalf'] ?? '—'}')),
+              Expanded(child: _tile(context, '5K', form.p5k ?? '—')),
+              Expanded(child: _tile(context, '10K', form.p10k ?? '—')),
+              Expanded(child: _tile(context, '21.1K', form.p21k ?? '—')),
             ],
           ),
         ],
@@ -1021,11 +1316,13 @@ class _PredictionsCard extends StatelessWidget {
 
 class _EventsCard extends StatelessWidget {
   final HealthAnalytics analytics;
+  final BandController controller;
   final VoidCallback onAdd;
   final Future<void> Function(String id) onDelete;
 
   const _EventsCard({
     required this.analytics,
+    required this.controller,
     required this.onAdd,
     required this.onDelete,
   });
@@ -1061,39 +1358,46 @@ class _EventsCard extends StatelessWidget {
               ),
             ),
           for (final ev in events)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Row(
-                children: [
-                  ZenBadge('${ev['daysLeft']}d', color: p.highlight),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${ev['name']} · ${ev['distanceKm']} km',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppType.rowTitle(p.textPrimary),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${ev['date']} · predicted ${ev['predictedTime']}'
-                          '${ev['targetMin'] != null ? ' · goal ${ev['targetMin']}m' : ''}',
-                          style: AppType.caption(p.textMuted, size: 11.5),
-                        ),
-                      ],
+            () {
+              final distKm = (ev['distanceKm'] as num?)?.toDouble();
+              final pred = unifiedPredictionForKm(controller, distKm) ??
+                  '${ev['predictedTime'] ?? '—'}';
+              final targetMin = (ev['targetMin'] as num?)?.toInt();
+              return Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(
+                  children: [
+                    ZenBadge('${ev['daysLeft']}d', color: p.highlight),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${ev['name']} · ${ev['distanceKm']} km',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppType.rowTitle(p.textPrimary),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${ev['date']} · predicted $pred'
+                            '${targetMin != null ? ' · goal ${durationLabel(targetMin)}' : ''}',
+                            style: AppType.caption(p.textMuted, size: 11.5),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(Icons.close_rounded, size: 18, color: p.textMuted),
-                    onPressed: () => onDelete(ev['id'].toString()),
-                  ),
-                ],
-              ),
-            ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(Icons.close_rounded,
+                          size: 18, color: p.textMuted),
+                      onPressed: () => onDelete(ev['id'].toString()),
+                    ),
+                  ],
+                ),
+              );
+            }(),
         ],
       ),
     );

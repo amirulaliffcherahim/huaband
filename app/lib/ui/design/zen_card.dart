@@ -1,19 +1,20 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app_colors.dart';
 import 'app_typography.dart';
 
-/// The one container in the app.
-///
-/// Tonal fill, hairline border, continuous 24px corners, ambient shadow in
-/// light mode only (shadows on a dark canvas read as dirt). No gradients.
+/// Sculpted card surface: 22dp radius, subtle top-edge light sheen in dark mode
+/// (white @ 9% fading to 2%), optional subtle ambient radial glow for top Hero
+/// cards only.
 class ZenCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
   final VoidCallback? onTap;
   final bool padded;
+  final Color? heroGlow;
 
   const ZenCard({
     super.key,
@@ -21,25 +22,68 @@ class ZenCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(18),
     this.onTap,
     this.padded = true,
+    this.heroGlow,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final radius = BorderRadius.circular(24);
-    final body = Padding(padding: padding, child: child);
-    final surface = DecoratedBox(
+    const r = 22.0;
+    final radius = BorderRadius.circular(r);
+    final inner = padded ? Padding(padding: padding, child: child) : child;
+
+    Widget content = heroGlow == null
+        ? inner
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(-0.75, -0.85),
+                radius: 1.35,
+                colors: [
+                  heroGlow!.withValues(alpha: p.isDark ? 0.11 : 0.08),
+                  heroGlow!.withValues(alpha: 0.0),
+                ],
+              ),
+            ),
+            child: inner,
+          );
+
+    if (p.isDark) {
+      // Sculpted top-edge light sheen border (white @ 9% top -> 2% bottom)
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0x17FFFFFF), // white @ 9%
+              Color(0x05FFFFFF), // white @ 2%
+            ],
+          ),
+        ),
+        padding: const EdgeInsets.all(1),
+        child: Material(
+          color: p.card,
+          borderRadius: BorderRadius.circular(r - 1),
+          clipBehavior: Clip.antiAlias,
+          child: onTap == null
+              ? content
+              : InkWell(onTap: onTap, child: content),
+        ),
+      );
+    }
+
+    return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: radius,
-        boxShadow: p.isDark
-            ? null
-            : const [
-                BoxShadow(
-                  color: Color(0x08131A2E),
-                  blurRadius: 16,
-                  offset: Offset(0, 6),
-                ),
-              ],
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x08131A2E),
+            blurRadius: 16,
+            offset: Offset(0, 6),
+          ),
+        ],
       ),
       child: Material(
         color: p.card,
@@ -49,11 +93,10 @@ class ZenCard extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: onTap == null
-            ? (padded ? body : child)
-            : InkWell(onTap: onTap, child: padded ? body : child),
+            ? content
+            : InkWell(onTap: onTap, child: content),
       ),
     );
-    return surface;
   }
 }
 
@@ -123,30 +166,58 @@ class ZenHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Column(
+      padding: const EdgeInsets.fromLTRB(4, 10, 4, 10),
+      child: LayoutBuilder(
+        builder: (_, box) {
+          final stackActions = actions.length >= 2 && box.maxWidth < 460;
+          final titleBlock = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppType.screenTitle(p.textPrimary),
+              ),
+              if (subtitle != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.caption(p.textMuted),
+                  ),
+                ),
+            ],
+          );
+
+          if (stackActions) {
+            return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppType.screenTitle(p.textPrimary),
+                titleBlock,
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    for (var i = 0; i < actions.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      actions[i],
+                    ],
+                  ],
                 ),
-                if (subtitle != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3),
-                    child: Text(subtitle!, style: AppType.caption(p.textMuted)),
-                  ),
               ],
-            ),
-          ),
-          for (final a in actions) ...[const SizedBox(width: 8), a],
-        ],
+            );
+          }
+
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(child: titleBlock),
+              for (final a in actions) ...[const SizedBox(width: 8), a],
+            ],
+          );
+        },
       ),
     );
   }
@@ -433,8 +504,67 @@ class ZenLegend extends StatelessWidget {
   }
 }
 
-/// Quiet line. No grid, no glow. Scrubbing updates the readout above the plot
-/// instead of floating a tooltip over it.
+/// Nice-numbers Y-axis tick calculator (3–4 clean round ticks with ~10%
+/// headroom so peaks never clip against top/bottom edges).
+({double min, double max, List<double> ticks}) computeNiceTicks(
+  double rawMin,
+  double rawMax, {
+  bool zeroBased = false,
+  int targetCount = 4,
+  double? clampMax,
+}) {
+  var lo = zeroBased ? 0.0 : rawMin;
+  var hi = rawMax;
+  if (hi <= lo) {
+    if (zeroBased) {
+      hi = hi <= 0 ? 10.0 : hi * 1.2;
+    } else {
+      lo = lo - 2;
+      hi = hi + 2;
+    }
+  } else {
+    final pad = (hi - lo) * 0.12;
+    hi = hi + pad;
+    if (!zeroBased) lo = math.max(0.0, lo - pad * 0.6);
+  }
+  if (clampMax != null && hi > clampMax) hi = clampMax;
+
+  final span = math.max(1.0, hi - lo);
+  final roughStep = span / math.max(2, targetCount - 1);
+  final mag = math.pow(10, (math.log(roughStep) / math.ln10).floor()).toDouble();
+  final norm = roughStep / mag;
+  // Standard 1/2/5/10 ladder with hysteresis thresholds 1.5 / 3 / 7. The old
+  // 1.0/2.0 cut turned a 1.33 norm into a step of 20 and pushed the PMC top
+  // tick to 60 for a 38 max, squashing the curves into the lower third.
+  final niceNorm = norm <= 1.5
+      ? 1.0
+      : norm <= 3.0
+          ? 2.0
+          : norm <= 7.0
+              ? 5.0
+              : 10.0;
+  final step = niceNorm * mag;
+  final niceMin = zeroBased ? 0.0 : (lo / step).floor() * step;
+  var niceMax = (hi / step).ceil() * step;
+  if (clampMax != null && niceMax > clampMax) niceMax = clampMax;
+  if (niceMax <= niceMin) niceMax = niceMin + step;
+
+  final ticks = <double>[];
+  for (var v = niceMin; v <= niceMax + step * 0.01; v += step) {
+    if (clampMax != null && v > clampMax + 0.001) break;
+    ticks.add(v);
+    if (ticks.length >= 6) break;
+  }
+  if (clampMax != null && ticks.isNotEmpty && (clampMax - ticks.last).abs() > 0.5) {
+    ticks.add(clampMax);
+  }
+  return (min: niceMin, max: niceMax, ticks: ticks);
+}
+
+/// Interactive line chart with nice-number pinned Y-axis, monotone cubic
+/// interpolation (zero overshoot), optional zone-mapped gradient stroke,
+/// optional danger-band shading (e.g. SpO2 < 95%), horizontal scrolling with
+/// edge fade, and floating glass crosshair pill.
 class ZenChart extends StatefulWidget {
   final List<int> values;
   final List<String>? labels;
@@ -442,25 +572,39 @@ class ZenChart extends StatefulWidget {
   final Color? color;
   final String? emptyLabel;
   final String Function(int value)? format;
-
-  /// Absolute values (steps) start at zero; rates (HR, SpO2) may not.
   final bool zeroBased;
-
-  /// Optional clinical/meaning line, e.g. SpO2 95% or stress 40.
   final int? referenceValue;
   final String? referenceLabel;
+  final bool scrollable;
+  final double pointWidth;
+  final bool showYAxis;
+
+  /// Optional upper cap (e.g. 100 for SpO2) so monotone curve & axis never exceed it.
+  final int? clampMax;
+
+  /// Optional threshold below which a soft warning band is shaded (e.g. 95 for SpO2).
+  final int? dangerBelow;
+
+  /// Optional vertical zone gradient stops (value -> Color) for HR curves.
+  final List<({double value, Color color})>? zoneStops;
 
   const ZenChart({
     super.key,
     required this.values,
     this.labels,
-    this.height = 96,
+    this.height = 175,
     this.color,
     this.emptyLabel,
     this.format,
     this.zeroBased = false,
     this.referenceValue,
     this.referenceLabel,
+    this.scrollable = false,
+    this.pointWidth = 20,
+    this.showYAxis = true,
+    this.clampMax,
+    this.dangerBelow,
+    this.zoneStops,
   });
 
   @override
@@ -468,10 +612,27 @@ class ZenChart extends StatefulWidget {
 }
 
 class _ZenChartState extends State<ZenChart> {
-  int? _index;
+  final ValueNotifier<int?> _activeIdx = ValueNotifier<int?>(null);
 
-  int get _selected => (_index ?? widget.values.length - 1)
-      .clamp(0, math.max(0, widget.values.length - 1));
+  @override
+  void dispose() {
+    _activeIdx.dispose();
+    super.dispose();
+  }
+
+  void _pick(double dx, double plotWidth, int count, {bool toggleIfSame = false}) {
+    if (count < 2 || plotWidth <= 0) return;
+    final ratio = (dx / plotWidth).clamp(0.0, 1.0);
+    final next = (ratio * (count - 1)).round();
+    if (toggleIfSame && _activeIdx.value == next) {
+      _activeIdx.value = null;
+      return;
+    }
+    if (_activeIdx.value != next) {
+      HapticFeedback.selectionClick();
+      _activeIdx.value = next;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -490,94 +651,316 @@ class _ZenChartState extends State<ZenChart> {
         ),
       );
     }
-    final idx = _selected;
-    final selectedLabel = widget.labels != null && idx < widget.labels!.length
-        ? widget.labels![idx]
-        : null;
-    final selectedValue = widget.format?.call(values[idx]) ?? '${values[idx]}';
-    final low = values.reduce(math.min);
+
+    final nonZero = [for (final v in values) if (v > 0) v];
+    final low = (nonZero.isEmpty ? values : nonZero).reduce(math.min);
     final high = values.reduce(math.max);
+    final avgV = nonZero.isEmpty
+        ? 0
+        : (nonZero.reduce((a, b) => a + b) / nonZero.length).round();
+
+    var rawMin = (widget.zeroBased ? 0 : values.reduce(math.min)).toDouble();
+    var rawMax = high.toDouble();
+    if (widget.referenceValue != null) {
+      rawMin = math.min(rawMin, widget.referenceValue!.toDouble());
+      rawMax = math.max(rawMax, widget.referenceValue!.toDouble());
+    }
+    final axis = computeNiceTicks(
+      rawMin,
+      rawMax,
+      zeroBased: widget.zeroBased,
+      clampMax: widget.clampMax?.toDouble(),
+    );
 
     return Semantics(
-      label: 'Trend, ${values.length} readings. Low $low, high $high, '
+      label: 'Trend, ${values.length} readings. Min $low, avg $avgV, max $high, '
           'latest ${values.last}.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              if (selectedLabel != null) ...[
-                Text(selectedLabel,
-                    style: AppType.caption(p.textMuted, size: 11.5)),
-                const SizedBox(width: 8),
-              ],
-              Text(
-                selectedValue,
-                style: AppType.numeric(p.textPrimary, size: 13, weight: 650),
-              ),
-              const Spacer(),
-              Flexible(
-                child: Text(
-                  widget.referenceLabel != null
-                      ? 'Low $low · High $high · ${widget.referenceLabel}'
-                      : 'Low $low · High $high',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: AppType.numeric(p.textMuted, size: 10.5, weight: 560),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          LayoutBuilder(
-            builder: (context, box) {
-              void pick(double dx) {
-                final ratio = (dx / box.maxWidth).clamp(0.0, 1.0);
-                setState(() => _index = (ratio * (values.length - 1)).round());
-              }
-
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: (d) => pick(d.localPosition.dx),
-                onHorizontalDragUpdate: (d) => pick(d.localPosition.dx),
-                onHorizontalDragEnd: (_) => setState(() => _index = null),
-                child: SizedBox(
-                  height: widget.height,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: _LinePainter(
-                      values: values,
-                      color: color,
-                      fill: color.withValues(alpha: p.isDark ? 0.10 : 0.06),
-                      markIndex: idx,
-                      markColor: color,
-                      grid: p.cardBorder,
-                      baseLine: p.textMuted.withValues(alpha: 0.6),
-                      zeroBased: widget.zeroBased,
-                      referenceValue: widget.referenceValue,
+          ValueListenableBuilder<int?>(
+            valueListenable: _activeIdx,
+            builder: (_, sel, __) {
+              final idx = (sel ?? values.length - 1).clamp(0, values.length - 1);
+              final isLocked = sel != null;
+              final selectedLabel = widget.labels != null && idx < widget.labels!.length
+                  ? widget.labels![idx]
+                  : null;
+              final selectedValue =
+                  widget.format?.call(values[idx]) ?? '${values[idx]}';
+              return Row(
+                children: [
+                  if (isLocked)
+                    Container(
+                      width: 6,
+                      height: 6,
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                    ),
+                  if (selectedLabel != null && selectedLabel.isNotEmpty) ...[
+                    Text(
+                      selectedLabel,
+                      style: AppType.caption(
+                        isLocked ? p.textPrimary : p.textMuted,
+                        size: 11.5,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Text(
+                    selectedValue,
+                    style: AppType.numeric(p.textPrimary, size: 13.5, weight: 700),
+                  ),
+                  const Spacer(),
+                  Flexible(
+                    child: Text(
+                      widget.referenceLabel != null
+                          ? '$low–$high · avg $avgV · ${widget.referenceLabel}'
+                          : '$low–$high · avg $avgV',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                      style: AppType.numeric(p.textMuted, size: 10.5, weight: 560),
                     ),
                   ),
-                ),
+                ],
               );
             },
           ),
-          if (widget.labels != null && widget.labels!.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Text(widget.labels!.first,
-                    style: AppType.numeric(p.textMuted, size: 10, weight: 540)),
-                const Spacer(),
-                Text(widget.labels!.last,
-                    style: AppType.numeric(p.textMuted, size: 10, weight: 540)),
-              ],
-            ),
-          ],
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, box) {
+              final yAxisW = widget.showYAxis ? 34.0 : 0.0;
+              final availW = math.max(80.0, box.maxWidth - yAxisW);
+              final needsScroll = widget.scrollable &&
+                  values.length * widget.pointWidth > availW;
+              final canvasW = needsScroll
+                  ? math.min(4096.0, math.max(availW, values.length * widget.pointWidth))
+                  : availW;
+
+              Widget buildPlot() {
+                final plot = SizedBox(
+                  height: widget.height,
+                  width: canvasW,
+                  child: Stack(
+                    children: [
+                      RepaintBoundary(
+                        child: CustomPaint(
+                          size: Size(canvasW, widget.height),
+                          painter: _LinePainter(
+                            values: values,
+                            color: color,
+                            fill: color.withValues(alpha: p.isDark ? 0.22 : 0.14),
+                            markIndex: values.length - 1,
+                            markColor: color,
+                            grid: p.isDark
+                                ? const Color(0x0FFFFFFF)
+                                : p.cardBorder,
+                            baseLine: p.textMuted.withValues(alpha: 0.55),
+                            minAxis: axis.min,
+                            maxAxis: axis.max,
+                            ticks: axis.ticks,
+                            zeroBased: widget.zeroBased,
+                            referenceValue: widget.referenceValue,
+                            dangerBelow: widget.dangerBelow,
+                            zoneStops: widget.zoneStops,
+                          ),
+                        ),
+                      ),
+                      CustomPaint(
+                        size: Size(canvasW, widget.height),
+                        painter: _LineOverlayPainter(
+                          activeIdx: _activeIdx,
+                          values: values,
+                          labels: widget.labels,
+                          format: widget.format,
+                          minAxis: axis.min,
+                          maxAxis: axis.max,
+                          markColor: color,
+                          crosshairColor: p.textPrimary.withValues(alpha: 0.6),
+                          pillBg: p.isDark
+                              ? const Color(0xE617212C)
+                              : const Color(0xF2FFFFFF),
+                          pillBorder: p.isDark
+                              ? const Color(0x24FFFFFF)
+                              : p.cardBorder,
+                          pillText: p.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+
+                final axisLabels = widget.labels != null &&
+                        widget.labels!.length == values.length
+                    ? _buildXAxisRow(p, widget.labels!, canvasW)
+                    : const SizedBox.shrink();
+
+                final body = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    plot,
+                    if (widget.labels != null && widget.labels!.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      axisLabels,
+                    ],
+                  ],
+                );
+
+                if (needsScroll) {
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (d) => _pick(d.localPosition.dx, canvasW, values.length,
+                        toggleIfSame: true),
+                    onLongPressStart: (d) =>
+                        _pick(d.localPosition.dx, canvasW, values.length),
+                    onLongPressMoveUpdate: (d) =>
+                        _pick(d.localPosition.dx, canvasW, values.length),
+                    child: body,
+                  );
+                }
+
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (d) => _pick(d.localPosition.dx, canvasW, values.length,
+                      toggleIfSame: true),
+                  onHorizontalDragStart: (d) =>
+                      _pick(d.localPosition.dx, canvasW, values.length),
+                  onHorizontalDragUpdate: (d) =>
+                      _pick(d.localPosition.dx, canvasW, values.length),
+                  child: body,
+                );
+              }
+
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (widget.showYAxis)
+                    SizedBox(
+                      width: yAxisW,
+                      height: widget.height,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            for (final t in axis.ticks.reversed)
+                              Text(
+                                '${t.round()}',
+                                style: AppType.numeric(p.textMuted,
+                                    size: 10.5, weight: 540),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  Expanded(
+                    child: needsScroll
+                        ? ShaderMask(
+                            shaderCallback: (bounds) => const LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              colors: [
+                                Colors.transparent,
+                                Colors.white,
+                                Colors.white,
+                              ],
+                              stops: [0.0, 0.04, 1.0],
+                            ).createShader(bounds),
+                            blendMode: BlendMode.dstIn,
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              reverse: true,
+                              padding: const EdgeInsets.only(left: 8),
+                              child: buildPlot(),
+                            ),
+                          )
+                        : buildPlot(),
+                  ),
+                ],
+              );
+            },
+          ),
         ],
       ),
     );
   }
+
+  Widget _buildXAxisRow(AppPalette p, List<String> labels, double width) {
+    final tickCount = math.max(2, math.min(labels.length, (width / 76).floor()));
+    final indices = <int>{0, labels.length - 1};
+    for (var t = 1; t < tickCount - 1; t++) {
+      indices.add(((t / (tickCount - 1)) * (labels.length - 1)).round());
+    }
+    final sorted = indices.toList()..sort();
+    return SizedBox(
+      width: width,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          for (final i in sorted)
+            Text(
+              labels[i],
+              style: AppType.numeric(p.textMuted, size: 10, weight: 540),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Fritsch–Carlson monotone cubic spline so integer SpO2/HR curves never
+/// overshoot into artificial sine loops.
+Path buildMonotonePath(List<Offset> pts) {
+  final path = Path();
+  final n = pts.length;
+  if (n == 0) return path;
+  path.moveTo(pts[0].dx, pts[0].dy);
+  if (n == 1) return path;
+  if (n == 2) {
+    path.lineTo(pts[1].dx, pts[1].dy);
+    return path;
+  }
+
+  final d = List<double>.filled(n - 1, 0);
+  final m = List<double>.filled(n, 0);
+  for (var i = 0; i < n - 1; i++) {
+    final dx = pts[i + 1].dx - pts[i].dx;
+    d[i] = dx == 0 ? 0 : (pts[i + 1].dy - pts[i].dy) / dx;
+  }
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (var i = 1; i < n - 1; i++) {
+    if (d[i - 1] * d[i] <= 0) {
+      m[i] = 0;
+    } else {
+      m[i] = (d[i - 1] + d[i]) / 2;
+    }
+  }
+  for (var i = 0; i < n - 1; i++) {
+    if (d[i] == 0) {
+      m[i] = 0;
+      m[i + 1] = 0;
+    } else {
+      final a = m[i] / d[i];
+      final b = m[i + 1] / d[i];
+      final sq = a * a + b * b;
+      if (sq > 9) {
+        final tau = 3 / math.sqrt(sq);
+        m[i] = tau * a * d[i];
+        m[i + 1] = tau * b * d[i];
+      }
+    }
+  }
+
+  for (var i = 0; i < n - 1; i++) {
+    final dx = pts[i + 1].dx - pts[i].dx;
+    final c1 = Offset(pts[i].dx + dx / 3, pts[i].dy + m[i] * dx / 3);
+    final c2 = Offset(pts[i + 1].dx - dx / 3, pts[i + 1].dy - m[i + 1] * dx / 3);
+    path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, pts[i + 1].dx, pts[i + 1].dy);
+  }
+  return path;
 }
 
 class _LinePainter extends CustomPainter {
@@ -588,8 +971,13 @@ class _LinePainter extends CustomPainter {
   final Color baseLine;
   final int markIndex;
   final Color markColor;
+  final double? minAxis;
+  final double? maxAxis;
+  final List<double>? ticks;
   final bool zeroBased;
   final int? referenceValue;
+  final int? dangerBelow;
+  final List<({double value, Color color})>? zoneStops;
 
   _LinePainter({
     required this.values,
@@ -599,71 +987,99 @@ class _LinePainter extends CustomPainter {
     required this.markColor,
     required this.grid,
     required this.baseLine,
+    this.minAxis,
+    this.maxAxis,
+    this.ticks,
     this.zeroBased = false,
     this.referenceValue,
+    this.dangerBelow,
+    this.zoneStops,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     if (values.length < 2) return;
-    var minV = zeroBased ? 0 : values.reduce(math.min);
-    var maxV = values.reduce(math.max);
-    if (referenceValue != null) {
-      minV = math.min(minV, referenceValue!);
-      maxV = math.max(maxV, referenceValue!);
-    }
-    final flat = maxV == minV;
-    if (flat) {
-      if (zeroBased) {
-        maxV = maxV == 0 ? 1 : (maxV * 1.2).ceil();
-      } else {
-        maxV = maxV + 1;
-        minV = minV - 1;
+    var minV = minAxis ?? (zeroBased ? 0.0 : values.reduce(math.min).toDouble());
+    var maxV = maxAxis ?? values.reduce(math.max).toDouble();
+    if (maxV <= minV) maxV = minV + 1;
+
+    const pad = 8.0;
+    // 6dp inner horizontal padding so the first and last point never clip the
+    // canvas edge.
+    const padX = 6.0;
+    final plotW = math.max(1.0, size.width - padX * 2);
+    final dx = values.length <= 1 ? 0.0 : plotW / (values.length - 1);
+    double yFor(num v) =>
+        (size.height - ((v - minV) / (maxV - minV)) * (size.height - pad * 2) - pad)
+            .clamp(pad, size.height - pad);
+
+    final pts = [
+      for (var i = 0; i < values.length; i++)
+        Offset(padX + dx * i, yFor(values[i]))
+    ];
+
+    // Subtle dashed horizontal gridlines aligned to nice ticks
+    final tickList = ticks ?? [minV, (minV + maxV) / 2, maxV];
+    final dashGrid = Paint()
+      ..color = grid
+      ..strokeWidth = 1;
+    for (final tv in tickList) {
+      final gy = yFor(tv);
+      for (var x = 0.0; x < size.width; x += 7) {
+        canvas.drawLine(
+            Offset(x, gy), Offset(math.min(x + 3.5, size.width), gy), dashGrid);
       }
     }
-    const pad = 6.0;
-    final dx = size.width / (values.length - 1);
 
-    double yFor(num v) =>
-        size.height - ((v - minV) / (maxV - minV)) * (size.height - pad * 2) - pad;
-
-    Offset at(int i) => Offset(dx * i, yFor(values[i]));
-
-    if (zeroBased) {
-      final y = yFor(minV);
-      canvas.drawLine(
-        Offset(0, y),
-        Offset(size.width, y),
-        Paint()
-          ..color = baseLine
-          ..strokeWidth = 1,
+    // Optional danger-zone shading (e.g. SpO2 < 95%)
+    if (dangerBelow != null && dangerBelow! > minV) {
+      final dy = yFor(dangerBelow!);
+      canvas.drawRect(
+        Rect.fromLTRB(0, dy, size.width, size.height - pad),
+        Paint()..color = const Color(0x14F59E0B), // #F59E0B @ 8%
       );
     }
 
-    final line = Path()..moveTo(at(0).dx, at(0).dy);
-    for (var i = 1; i < values.length; i++) {
-      final prev = at(i - 1);
-      final cur = at(i);
-      final midX = (prev.dx + cur.dx) / 2;
-      line.cubicTo(midX, prev.dy, midX, cur.dy, cur.dx, cur.dy);
-    }
+    final line = buildMonotonePath(pts);
 
-    if (!flat) {
-      final area = Path.from(line)
-        ..lineTo(size.width, size.height)
-        ..lineTo(0, size.height)
-        ..close();
-      canvas.drawPath(area, Paint()..color = fill);
-    }
+    // Soft vertical area fill (22% -> 0%)
+    final area = Path.from(line)
+      ..lineTo(padX + plotW, size.height - pad)
+      ..lineTo(padX, size.height - pad)
+      ..close();
     canvas.drawPath(
-      line,
+      area,
       Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [fill, fill.withValues(alpha: 0.0)],
+        ).createShader(Rect.fromLTWH(0, 0, size.width, size.height)),
     );
+
+    final strokePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.3
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    if (zoneStops != null && zoneStops!.length >= 2) {
+      final sorted = [...zoneStops!]..sort((a, b) => b.value.compareTo(a.value));
+      final colors = [for (final z in sorted) z.color];
+      final stops = [
+        for (final z in sorted)
+          ((maxV - z.value) / (maxV - minV)).clamp(0.0, 1.0),
+      ];
+      strokePaint.shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: colors,
+        stops: stops,
+      ).createShader(Rect.fromLTWH(0, pad, size.width, size.height - pad * 2));
+    } else {
+      strokePaint.color = color;
+    }
+    canvas.drawPath(line, strokePaint);
 
     if (referenceValue != null &&
         referenceValue! >= minV &&
@@ -671,7 +1087,7 @@ class _LinePainter extends CustomPainter {
       final y = yFor(referenceValue!);
       final dash = Paint()
         ..color = baseLine
-        ..strokeWidth = 1;
+        ..strokeWidth = 1.1;
       for (var x = 0.0; x < size.width; x += 6) {
         canvas.drawLine(
           Offset(x, y),
@@ -681,26 +1097,106 @@ class _LinePainter extends CustomPainter {
       }
     }
 
-    final mark = at(markIndex);
-    canvas.drawLine(
-      Offset(mark.dx, 0),
-      Offset(mark.dx, size.height),
-      Paint()
-        ..color = grid
-        ..strokeWidth = 1,
-    );
-    canvas.drawCircle(mark, 4.5, Paint()..color = markColor);
-    canvas.drawCircle(mark, 2, Paint()..color = Colors.white);
+    // Quiet end-point anchor dot
+    final mark = pts[markIndex.clamp(0, pts.length - 1)];
+    canvas.drawCircle(mark, 4.0, Paint()..color = markColor);
+    canvas.drawCircle(mark, 1.8, Paint()..color = Colors.white);
   }
 
   @override
   bool shouldRepaint(covariant _LinePainter old) =>
       old.values != values ||
       old.color != color ||
-      old.markIndex != markIndex ||
-      old.markColor != markColor ||
-      old.zeroBased != zeroBased ||
-      old.referenceValue != referenceValue;
+      old.minAxis != minAxis ||
+      old.maxAxis != maxAxis ||
+      old.referenceValue != referenceValue ||
+      old.dangerBelow != dangerBelow;
+}
+
+class _LineOverlayPainter extends CustomPainter {
+  final ValueNotifier<int?> activeIdx;
+  final List<int> values;
+  final List<String>? labels;
+  final String Function(int)? format;
+  final double minAxis;
+  final double maxAxis;
+  final Color markColor;
+  final Color crosshairColor;
+  final Color pillBg;
+  final Color pillBorder;
+  final Color pillText;
+
+  _LineOverlayPainter({
+    required this.activeIdx,
+    required this.values,
+    required this.labels,
+    required this.format,
+    required this.minAxis,
+    required this.maxAxis,
+    required this.markColor,
+    required this.crosshairColor,
+    required this.pillBg,
+    required this.pillBorder,
+    required this.pillText,
+  }) : super(repaint: activeIdx);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final idx = activeIdx.value;
+    if (idx == null || values.length < 2) return;
+    final i = idx.clamp(0, values.length - 1);
+    const pad = 8.0;
+    const padX = 6.0;
+    final plotW = math.max(1.0, size.width - padX * 2);
+    final x = padX + (i / (values.length - 1)) * plotW;
+    final span = math.max(1.0, maxAxis - minAxis);
+    final y = (size.height - ((values[i] - minAxis) / span) * (size.height - pad * 2) - pad)
+        .clamp(pad, size.height - pad);
+
+    canvas.drawLine(
+      Offset(x, 0),
+      Offset(x, size.height),
+      Paint()
+        ..color = crosshairColor
+        ..strokeWidth = 1.2,
+    );
+    canvas.drawCircle(Offset(x, y), 7.5, Paint()..color = markColor.withValues(alpha: 0.24));
+    canvas.drawCircle(Offset(x, y), 4.2, Paint()..color = markColor);
+    canvas.drawCircle(Offset(x, y), 2.0, Paint()..color = Colors.white);
+
+    // Floating glass pill clamped inside horizontal bounds
+    final lbl = labels != null && i < labels!.length ? '${labels![i]} · ' : '';
+    final val = format?.call(values[i]) ?? '${values[i]}';
+    final tp = TextPainter(
+      text: TextSpan(
+        text: '$lbl$val',
+        style: AppType.numeric(pillText, size: 10.5, weight: 700),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final pw = tp.width + 16;
+    const ph = 22.0;
+    final px = (x - pw / 2)
+        .clamp(2.0, math.max(2.0, size.width - pw - 2))
+        .toDouble();
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(px, 2, pw, ph),
+      const Radius.circular(999),
+    );
+    canvas.drawRRect(rect, Paint()..color = pillBg);
+    canvas.drawRRect(
+      rect,
+      Paint()
+        ..color = pillBorder
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+    tp.paint(canvas, Offset(px + 8, 2 + (ph - tp.height) / 2));
+  }
+
+  @override
+  bool shouldRepaint(covariant _LineOverlayPainter old) =>
+      old.values != values || old.minAxis != minAxis || old.maxAxis != maxAxis;
 }
 
 /// Compact inline sparkline for list rows.

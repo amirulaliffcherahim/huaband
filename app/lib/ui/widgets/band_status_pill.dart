@@ -20,11 +20,23 @@ class BandStatusPill extends StatelessWidget {
     this.onOpenConnection,
   });
 
+  /// "HUAWEI Band 11 Pro-877" -> "Band 11 Pro" so the pill never truncates to
+  /// "HUAWEI Band 1..." on a phone.
+  String get _shortName {
+    final full = controller.pairedName ?? 'No band';
+    final cleaned = full
+        .replaceFirst(RegExp(r'^HUAWEI\s+', caseSensitive: false), '')
+        .replaceFirst(RegExp(r'-[0-9A-Fa-f]{3}$'), '')
+        .trim();
+    return cleaned.isEmpty ? full : cleaned;
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final connected = controller.stage == HandshakeStage.connected;
     final dot = connected ? p.good : p.textMuted;
+    final wide = MediaQuery.sizeOf(context).width >= 600;
 
     return Material(
       color: p.fill,
@@ -45,13 +57,12 @@ class BandStatusPill extends StatelessWidget {
               const SizedBox(width: 7),
               ConstrainedBox(
                 constraints: BoxConstraints(
-                  // Widen on tablets, truncate on phones so the page title
-                  // never has to wrap.
-                  maxWidth:
-                      MediaQuery.sizeOf(context).width >= 600 ? 150 : 104,
+                  // Widen on tablets, keep the short label on phones so the page
+                  // title never has to wrap and the name never ellipsizes.
+                  maxWidth: wide ? 150 : 104,
                 ),
                 child: Text(
-                  controller.pairedName ?? 'No band',
+                  wide ? (controller.pairedName ?? 'No band') : _shortName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppType.label(p.textSecondary, size: 11.5),

@@ -6,16 +6,17 @@ import 'package:flutter/material.dart';
 ///   Teal/Emerald (Good/Easy), Steel (Elevation).
 class Brand {
   // Core Coastal Pulse hues
-  static const tealDark = Color(0xFF3EC9A7);  // Seafoam Teal (dark primary)
+  static const tealDark = Color(0xFF2DD4BF);  // Coastal Teal (dark primary)
   static const tealLight = Color(0xFF0B6E5B); // Deep Pine Teal (light primary)
-  static const coralDark = Color(0xFFFF7A59); // Warm Coral (dark kinetic)
+  static const coralDark = Color(0xFFFB7185); // Soft Coral (dark fatigue/HR)
   static const coralLight = Color(0xFFD1492B);// Terracotta Coral (light kinetic)
-  static const goldDark = Color(0xFFF5B841);  // Warm Gold (dark warn/PR)
+  static const goldDark = Color(0xFFF5B841);  // Warm Amber (dark warn/PR)
   static const amberLight = Color(0xFFB45309);// Burnt Amber (light warn/PR)
   static const skyDark = Color(0xFF5BA4F5);   // Sky Blue (dark pace/CTL)
   static const cobaltLight = Color(0xFF2563EB);// Cobalt Blue (light pace/CTL)
   static const redDark = Color(0xFFF06A6A);   // Soft Red (dark danger)
   static const redLight = Color(0xFFDC2626);  // Crimson (light danger)
+  static const restZone = Color(0xFF64748B);  // Cool Slate (Rest <Z1 HR)
 
   // Legacy aliases kept for existing widget references
   static const primary = tealLight;
@@ -27,17 +28,17 @@ class Brand {
   static const cardLight = Color(0xFFFFFFFF);
   static const fillLight = Color(0xFFEBF0F3);
 
-  static const canvasDark = Color(0xFF0B1016);
-  static const cardDark = Color(0xFF141C24);
-  static const fillDark = Color(0xFF1E2936);
+  static const canvasDark = Color(0xFF080C10);
+  static const cardDark = Color(0xFF111820);
+  static const fillDark = Color(0xFF17212C);
 
   static const inkLight = Color(0xFF111A24);
   static const ink2Light = Color(0xFF4B5E70);
   static const ink3Light = Color(0xFF7A8C9E);
 
-  static const inkDark = Color(0xFFF1F5F9);
+  static const inkDark = Color(0xFFEAF0F6);
   static const ink2Dark = Color(0xFF9FB0C2);
-  static const ink3Dark = Color(0xFF6B7E91);
+  static const ink3Dark = Color(0xFF6E8091);
 
   // Biometric + zone tones
   static const sleepDeep = Color(0xFF3A7CA5);

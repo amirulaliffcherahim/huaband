@@ -136,7 +136,8 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
       },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
+        padding: EdgeInsets.fromLTRB(
+            16, 0, 16, 64.0 + MediaQuery.paddingOf(context).bottom + 36.0),
         children: [
           ZenHeader(
             'Activity',
@@ -171,18 +172,20 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
             ),
           ),
 
-          // ── Risk & phase guardrails (Frandsen 2025 spike rule) ────────
+          // ── Risk & phase guardrails ───────────────────────────────────
           if (c.riskSnapshot != null) ...[
-            ZenSectionHeader(
-              'Risk & phase',
-              subtitle: c.riskSnapshot!.safeMaxKmToday != null
-                  ? 'Safe max run today ≤ ${c.riskSnapshot!.safeMaxKmToday!.toStringAsFixed(1)} km'
-                  : null,
-            ),
+            ZenSectionHeader('Risk & phase'),
             ZenCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (c.riskSnapshot!.safeMaxKmToday != null) ...[
+                    Text(
+                      'Safe max today ≤ ${c.riskSnapshot!.safeMaxKmToday!.toStringAsFixed(1)} km',
+                      style: AppType.sectionHeader(p.textPrimary),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   Row(
                     children: [
                       ZenBadge(
@@ -194,7 +197,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                         switch (c.riskSnapshot!.riskLevel) {
                           'red' => 'High load',
                           'amber' => 'Watch',
-                          _ => 'Green',
+                          _ => 'Clear',
                         },
                         color: switch (c.riskSnapshot!.riskLevel) {
                           'red' => p.danger,
@@ -220,13 +223,13 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   if (c.riskSnapshot!.flags.isEmpty)
                     Text(
                       'No load flags. Keep the long-run cap and sleep steady.',
                       style: AppType.body(p.textMuted, size: 12.5),
                     )
-                  else
+                  else ...[
                     for (final f in c.riskSnapshot!.flags)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
@@ -254,17 +257,55 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                                   Text(f.detail,
                                       style: AppType.caption(p.textMuted,
                                           size: 11.5)),
-                                  if (f.evidence.isNotEmpty)
-                                    Text(f.evidence,
-                                        style: AppType.caption(
-                                            p.textMuted.withValues(alpha: 0.7),
-                                            size: 10)),
                                 ],
                               ),
                             ),
                           ],
                         ),
                       ),
+                    if (c.riskSnapshot!.flags.any((f) => f.evidence.isNotEmpty))
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          onPressed: () => showBlurredSheet<void>(
+                            context,
+                            title: 'Sources & methodology',
+                            builder: (_) => Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                for (final f in c.riskSnapshot!.flags)
+                                  if (f.evidence.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 12),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(f.title,
+                                              style: AppType.rowTitle(
+                                                  p.textPrimary)),
+                                          const SizedBox(height: 2),
+                                          Text(f.evidence,
+                                              style: AppType.caption(
+                                                  p.textMuted,
+                                                  size: 12)),
+                                        ],
+                                      ),
+                                    ),
+                              ],
+                            ),
+                          ),
+                          icon: Icon(Icons.info_outline_rounded,
+                              size: 14, color: p.textMuted),
+                          label: Text('Sources & methodology',
+                              style: AppType.caption(p.textMuted, size: 11.5)),
+                        ),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -282,7 +323,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Week / Month / Year switch + range chips
+                  // Single header row: Week | Month | Year + compact range selector
                   Row(
                     children: [
                       Expanded(
@@ -296,28 +337,43 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                           onChanged: (g) => c.setOverviewFilter(granularity: g),
                         ),
                       ),
+                      if (c.overviewGranularity != 'year') ...[
+                        const SizedBox(width: 10),
+                        PopupMenuButton<String>(
+                          initialValue: c.overviewRange,
+                          onSelected: (r) => c.setOverviewFilter(range: r),
+                          itemBuilder: (_) => [
+                            for (final r in const ['3M', '6M', 'YTD', '1Y', 'ALL'])
+                              PopupMenuItem<String>(
+                                value: r,
+                                child: Text(r),
+                              ),
+                          ],
+                          child: Container(
+                            height: 38,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: p.fill,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  c.overviewRange,
+                                  style: AppType.numeric(p.textPrimary,
+                                      size: 12.5, weight: 700),
+                                ),
+                                const SizedBox(width: 2),
+                                Icon(Icons.keyboard_arrow_down_rounded,
+                                    size: 16, color: p.textSecondary),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
-                  if (c.overviewGranularity != 'year') ...[
-                    const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final r in const ['3M', '6M', 'YTD', '1Y', 'ALL'])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                label: Text(r),
-                                selected: c.overviewRange == r,
-                                visualDensity: VisualDensity.compact,
-                                onSelected: (_) => c.setOverviewFilter(range: r),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
                   const SizedBox(height: 12),
                   // M-S 7-day strip
                   if (c.overview!.currentWeek.isNotEmpty)
@@ -366,7 +422,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   if (c.overview!.weeklyBars.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     Text(
-                      '${c.overviewGranularity == 'week' ? 'Weekly' : c.overviewGranularity == 'month' ? 'Monthly' : 'Yearly'} running volume (scroll horizontally)',
+                      '${c.overviewGranularity == 'week' ? 'Weekly' : c.overviewGranularity == 'month' ? 'Monthly' : 'Yearly'} running volume',
                       style: AppType.label(p.textMuted, size: 11.5),
                     ),
                     const SizedBox(height: 6),
@@ -380,7 +436,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                       ],
                       color: p.accent,
                       unit: 'km',
-                      height: 126,
+                      height: 185,
                     ),
                   ],
                   if (c.overview!.elevActualM > 0) ...[
@@ -947,94 +1003,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               ),
             ),
 
-          for (final a in c.stravaActivities.take(50))
-            Padding(
-              key: ValueKey('s_${a.id}'),
-              padding: const EdgeInsets.only(bottom: 10),
-              child: ZenCard(
-                padding: EdgeInsets.zero,
-                onTap: () => _showStravaDetail(a),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: p.chartPace
-                              .withValues(alpha: p.isDark ? 0.16 : 0.10),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Icon(
-                          _stravaIcon(a.sportType),
-                          size: 20,
-                          color: p.chartPace,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    '${_km(a.distanceM.round())}'
-                                    '${_stravaPace(a) == '—' ? '' : ' · ${_stravaPace(a)}'}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppType.rowTitle(p.textPrimary),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Icon(Icons.check_circle_outline_rounded,
-                                    size: 13, color: p.chartGood),
-                              ],
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              '${a.startEpochSec > 0 ? '${_dateLabel(a.startEpochSec)} · ' : ''}${a.name}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppType.caption(p.textMuted, size: 11.5),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            _dur(Duration(seconds: a.movingSec)),
-                            style: AppType.numeric(p.textPrimary,
-                                size: 14, weight: 680),
-                          ),
-                          if (a.avgHr != null) ...[
-                            const SizedBox(height: 3),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.favorite_rounded,
-                                    size: 10, color: p.textMuted),
-                                const SizedBox(width: 3),
-                                Text(
-                                  '${a.avgHr!.round()}',
-                                  style: AppType.numeric(p.textMuted,
-                                      size: 11.5, weight: 600),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          ..._buildMonthGroupedStrava(context, p, c.stravaActivities.take(50).toList()),
         ],
       ),
     );
@@ -1069,6 +1038,196 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
     if (secPerKm == null || secPerKm <= 0) return '—';
     final s = secPerKm.round();
     return "${s ~/ 60}'${(s % 60).toString().padLeft(2, '0')}\"/km";
+  }
+
+  List<Widget> _buildMonthGroupedStrava(
+    BuildContext context,
+    AppPalette p,
+    List<StravaActivity> items,
+  ) {
+    if (items.isEmpty) return const [];
+    const monthNames = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    final grouped = <String, List<StravaActivity>>{};
+    for (final a in items) {
+      final dt = a.startEpochSec > 0
+          ? DateTime.fromMillisecondsSinceEpoch(a.startEpochSec * 1000)
+          : DateTime.now();
+      final key = '${monthNames[dt.month - 1]} ${dt.year}';
+      grouped.putIfAbsent(key, () => []).add(a);
+    }
+
+    final widgets = <Widget>[];
+    grouped.forEach((monthLabel, list) {
+      final monthKm =
+          list.fold<double>(0, (s, a) => s + a.distanceM) / 1000.0;
+      widgets.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
+          child: Row(
+            children: [
+              Text(
+                monthLabel,
+                style: AppType.label(p.textSecondary, size: 12),
+              ),
+              const Spacer(),
+              Text(
+                '${monthKm.toStringAsFixed(1)} km · ${list.length}',
+                style: AppType.numeric(p.textMuted, size: 11.5, weight: 600),
+              ),
+            ],
+          ),
+        ),
+      );
+      widgets.add(
+        ZenCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              for (var i = 0; i < list.length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: 66,
+                    color: p.isDark ? const Color(0x0DFFFFFF) : p.cardBorder,
+                  ),
+                _buildStravaRow(p, list[i]),
+              ],
+            ],
+          ),
+        ),
+      );
+    });
+    return widgets;
+  }
+
+  Widget _buildStravaRow(AppPalette p, StravaActivity a) {
+    final isWalk = a.sportType.toLowerCase().contains('walk');
+    final km = a.distanceM / 1000.0;
+    final isMilestone = !isWalk && km >= 15.0;
+    final iconColor = isWalk ? Brand.restZone : p.accent;
+    final pace = _stravaPace(a);
+    // Under 440dp the icon, pace and duration leave roughly 150dp for the
+    // title, which truncated "4.50 km · Outdoor run". Tighten icon and gaps.
+    final narrow = MediaQuery.sizeOf(context).width < 440;
+    final iconSize = narrow ? 32.0 : 38.0;
+    final gap = narrow ? 8.0 : 12.0;
+
+    return InkWell(
+      key: ValueKey('s_${a.id}'),
+      onTap: () => _showStravaDetail(a),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (isMilestone)
+              Container(
+                width: 3.5,
+                color: Brand.goldDark,
+              ),
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                    isMilestone ? (narrow ? 9.5 : 12.5) : (narrow ? 12 : 16),
+                    13,
+                    narrow ? 12 : 16,
+                    13),
+                child: Row(
+                  children: [
+                    Container(
+                      width: iconSize,
+                      height: iconSize,
+                      decoration: BoxDecoration(
+                        color: iconColor.withValues(alpha: p.isDark ? 0.16 : 0.11),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(_stravaIcon(a.sportType),
+                          size: narrow ? 17 : 19, color: iconColor),
+                    ),
+                    SizedBox(width: gap),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  '${_km(a.distanceM.round())} · ${a.name}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppType.rowTitle(p.textPrimary)
+                                      .copyWith(fontSize: narrow ? 13.5 : null),
+                                ),
+                              ),
+                              if (isMilestone) ...[
+                                const SizedBox(width: 6),
+                                ZenBadge(
+                                  km >= 20.5 ? 'HM' : 'Long run',
+                                  color: Brand.goldDark,
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            a.startEpochSec > 0
+                                ? _dateLabel(a.startEpochSec)
+                                : a.sportType,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppType.caption(p.textMuted, size: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (pace != '—') ...[
+                      SizedBox(width: narrow ? 4 : 10),
+                      Text(
+                        pace,
+                        style: AppType.numeric(p.textSecondary,
+                            size: narrow ? 12 : 13, weight: 640),
+                      ),
+                    ],
+                    SizedBox(width: narrow ? 4 : 12),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          _dur(Duration(seconds: a.movingSec)),
+                          style: AppType.numeric(p.textPrimary,
+                              size: narrow ? 12.5 : 13.5, weight: 700),
+                        ),
+                        if (a.avgHr != null) ...[
+                          const SizedBox(height: 3),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.favorite_rounded,
+                                  size: 10, color: Brand.coralDark),
+                              const SizedBox(width: 3),
+                              Text(
+                                '${a.avgHr!.round()}',
+                                style: AppType.numeric(p.textMuted,
+                                    size: 11, weight: 600),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _showStravaDetail(StravaActivity a) async {

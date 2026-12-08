@@ -64,8 +64,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final bottomClear = 64.0 + MediaQuery.paddingOf(context).bottom + 36.0;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 120),
+      padding: EdgeInsets.fromLTRB(16, 0, 16, bottomClear),
       children: [
         ZenHeader(
           'Settings',
