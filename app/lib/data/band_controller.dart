@@ -604,15 +604,21 @@ class BandController extends ChangeNotifier {
       } catch (_) {}
     }
     final srvWorkouts = await a.workouts(pairedMac ?? '', limit: 50);
-    if (srvWorkouts.isNotEmpty && workoutSummaries.isEmpty) {
-      workoutSummaries = [
-        for (final item in srvWorkouts)
-          if (!hiddenWorkouts.contains(item.summary.number)) item.summary
-      ];
+    if (srvWorkouts.isNotEmpty) {
+      // The server may hold a GPS track the band fetch never delivered (2C
+      // download failed, app killed mid-sync). Fill the gaps first so a run
+      // whose band track is missing still opens with its route.
       for (final item in srvWorkouts) {
-        if (item.track.isNotEmpty) {
+        if (item.track.isNotEmpty &&
+            (workoutTracks[item.summary.number]?.isEmpty ?? true)) {
           workoutTracks[item.summary.number] = item.track;
         }
+      }
+      if (workoutSummaries.isEmpty) {
+        workoutSummaries = [
+          for (final item in srvWorkouts)
+            if (!hiddenWorkouts.contains(item.summary.number)) item.summary
+        ];
       }
     }
     // Pull real historical Strava sport data & Phase 1-2 endurance analytics

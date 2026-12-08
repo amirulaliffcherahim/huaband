@@ -34,6 +34,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -50,14 +51,19 @@ object RfcommBridge {
 
     private val executor = Executors.newSingleThreadExecutor()
     private val writeExecutor = Executors.newSingleThreadExecutor()
+    private val closeExecutor = Executors.newSingleThreadExecutor()
     private val timeoutExecutor = Executors.newSingleThreadScheduledExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val connectGen = AtomicLong(0)
 
     @Volatile
     var uiActive: Boolean = false
 
     @Volatile
     private var socket: BluetoothSocket? = null
+
+    @Volatile
+    private var connectingSocket: BluetoothSocket? = null
 
     @Volatile
     private var inStream: InputStream? = null
@@ -126,7 +132,7 @@ object RfcommBridge {
                         result.success(true)
                     }
                     "getInstalledApps" -> {
-                        executor.execute {
+                        Thread {
                             val pm = appCtx.packageManager
                             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                             val apps = pm.queryIntentActivities(intent, 0)
@@ -138,7 +144,7 @@ object RfcommBridge {
                                 .distinctBy { it["pkg"] }
                                 .sortedBy { it["name"]?.lowercase() }
                             mainHandler.post { result.success(apps) }
-                        }
+                        }.start()
                     }
                     "isIgnoringBatteryOptimizations" -> {
                         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -409,7 +415,12 @@ object RfcommBridge {
     }
 
     @SuppressLint("MissingPermission")
-    private fun connectWithTimeout(sock: BluetoothSocket, timeoutMs: Long) {
+    private fun connectWithTimeout(sock: BluetoothSocket, timeoutMs: Long, myGen: Long) {
+        if (connectGen.get() != myGen) {
+            try { sock.close() } catch (_: IOException) {}
+            throw IOException("RFCOMM connect superseded")
+        }
+        connectingSocket = sock
         val timer = timeoutExecutor.schedule({
             try { sock.close() } catch (_: IOException) {}
         }, timeoutMs, TimeUnit.MILLISECONDS)
@@ -417,6 +428,7 @@ object RfcommBridge {
             sock.connect()
         } finally {
             timer.cancel(false)
+            if (connectingSocket === sock) connectingSocket = null
         }
     }
 
@@ -427,10 +439,16 @@ object RfcommBridge {
         uuidStr: String,
         result: MethodChannel.Result
     ) {
+        // Bump generation and tear down any active/in-flight socket off the main
+        // thread BEFORE queuing on the single-threaded executor.
+        val myGen = closeSocketInternal()
         executor.execute {
-            closeSocket()
             var replied = false
+            var localSock: BluetoothSocket? = null
             try {
+                if (connectGen.get() != myGen) {
+                    throw IOException("RFCOMM connect superseded")
+                }
                 val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
                 val adapter: BluetoothAdapter = manager.adapter
                     ?: throw IOException("BluetoothAdapter unavailable")
@@ -447,7 +465,7 @@ object RfcommBridge {
 
                 try {
                     val s = device.createRfcommSocketToServiceRecord(uuid)
-                    connectWithTimeout(s, 10_000)
+                    connectWithTimeout(s, 10_000, myGen)
                     sock = s
                     pathWon = "createRfcommSocketToServiceRecord"
                 } catch (e: Exception) {
@@ -456,11 +474,11 @@ object RfcommBridge {
                     sock = null
                 }
 
-                if (sock == null) {
+                if (sock == null && connectGen.get() == myGen) {
                     try {
                         val m = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
                         val s = m.invoke(device, 1) as BluetoothSocket
-                        connectWithTimeout(s, 10_000)
+                        connectWithTimeout(s, 10_000, myGen)
                         sock = s
                         pathWon = "reflection_createRfcommSocket(1)"
                     } catch (e: Exception) {
@@ -468,19 +486,25 @@ object RfcommBridge {
                     }
                 }
 
-                if (sock == null) {
+                if (sock == null && connectGen.get() == myGen) {
                     val s = device.createInsecureRfcommSocketToServiceRecord(uuid)
                     try {
                         val f = BluetoothSocket::class.java.getDeclaredField("mPort")
                         f.isAccessible = true
                         f.setInt(s, 1)
                     } catch (_: Exception) {}
-                    connectWithTimeout(s, 10_000)
+                    connectWithTimeout(s, 10_000, myGen)
                     sock = s
                     pathWon = "mPort_fallback"
                 }
 
+                if (sock == null || connectGen.get() != myGen) {
+                    try { sock?.close() } catch (_: IOException) {}
+                    throw IOException("RFCOMM connect superseded")
+                }
+
                 Log.i(TAG, "RFCOMM connected via path=$pathWon")
+                localSock = sock
                 socket = sock
                 inStream = sock.inputStream
                 outStream = sock.outputStream
@@ -490,10 +514,10 @@ object RfcommBridge {
 
                 val buf = ByteArray(4096)
                 val input = inStream!!
-                while (socket === sock) {
+                while (socket === sock && connectGen.get() == myGen) {
                     val read = input.read(buf)
                     if (read <= 0) {
-                        if (socket === sock) {
+                        if (socket === sock && connectGen.get() == myGen) {
                             mainHandler.post {
                                 eventSink?.error("RFCOMM_EOF", "RFCOMM stream closed", null)
                             }
@@ -507,11 +531,17 @@ object RfcommBridge {
                 Log.e(TAG, "RFCOMM error: ${e.message}")
                 if (!replied) {
                     mainHandler.post { result.error("RFCOMM_CONN", e.message, null) }
-                } else {
+                } else if (socket === localSock && connectGen.get() == myGen) {
+                    // Only notify Dart if this session is still the active one;
+                    // intentional teardown by a newer connect must stay silent.
                     mainHandler.post { eventSink?.error("RFCOMM_RX", e.message, null) }
                 }
             } finally {
-                closeSocket()
+                if (localSock != null && socket === localSock) {
+                    closeSocket()
+                } else if (localSock != null) {
+                    try { localSock.close() } catch (_: IOException) {}
+                }
             }
         }
     }
@@ -530,14 +560,27 @@ object RfcommBridge {
     }
 
     fun closeSocket() {
+        closeSocketInternal()
+    }
+
+    private fun closeSocketInternal(): Long {
+        val gen = connectGen.incrementAndGet()
+        val cs = connectingSocket
+        connectingSocket = null
         val s = socket
         socket = null
         val ins = inStream
         inStream = null
         val outs = outStream
         outStream = null
-        try { ins?.close() } catch (_: IOException) {}
-        try { outs?.close() } catch (_: IOException) {}
-        try { s?.close() } catch (_: IOException) {}
+        if (cs != null || ins != null || outs != null || s != null) {
+            closeExecutor.execute {
+                try { cs?.close() } catch (_: IOException) {}
+                try { ins?.close() } catch (_: IOException) {}
+                try { outs?.close() } catch (_: IOException) {}
+                try { s?.close() } catch (_: IOException) {}
+            }
+        }
+        return gen
     }
 }

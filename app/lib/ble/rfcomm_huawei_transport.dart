@@ -49,7 +49,15 @@ class RfcommHuaweiTransport implements HuaweiTransport {
     final pathWon = await _methodChannel.invokeMethod<String>('connect', {
       'mac': mac,
       'uuid': HuaweiConstants.sppHuaweiUuid,
-    });
+    }).timeout(
+      const Duration(seconds: 40),
+      onTimeout: () async {
+        try {
+          await _methodChannel.invokeMethod<void>('disconnect');
+        } catch (_) {}
+        throw TimeoutException('RFCOMM connect timed out after 40s');
+      },
+    );
     logger.logInfo('RFCOMM SPP connected via $pathWon');
     _connectionController.add(true);
     return pathWon ?? 'unknown';
