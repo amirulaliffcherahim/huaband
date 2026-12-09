@@ -9,15 +9,17 @@ String _day(StepSample s) => DateTime.fromMillisecondsSinceEpoch(
       s.timestampSec * 1000,
     ).toIso8601String().substring(0, 10);
 
-/// Band 07/0B minute samples store raw small calories (cal) while 07/03 totals
-/// store kcal. Normalize raw cal (>10,000 or >5× steps) to true kcal.
-int normalizeKcal(int raw, {int steps = 0}) {
-  if (raw <= 0) return 0;
-  if (raw > 10000 || (steps > 0 && raw > steps * 5)) {
-    return (raw / 1000).round();
-  }
-  return raw;
-}
+/// Band `07/0B` minute samples store milli-kcal: the 2026-12-08 day sums to
+/// 497,063 raw = 497 kcal, against `07/03` totals of 506 kcal. Always divide.
+///
+/// A "looks small, keep it" heuristic is unsafe in both directions — it leaves
+/// the first hours of a day undivided (the running sum is still below any
+/// threshold) and divides any genuinely large total.
+int normalizeKcal(int raw) => raw <= 0 ? 0 : (raw / 1000).round();
+
+/// `07/03` totals already arrive in kcal. Passthrough on purpose: dividing here
+/// would turn a 600 kcal ride on a 100-step rest day into 1 kcal.
+int totalsKcal(int raw) => raw <= 0 ? 0 : raw;
 
 /// The band reports totals=0 while minute samples carry the real counts, so
 /// fall back to summing today's samples.
@@ -33,8 +35,8 @@ int normalizeKcal(int raw, {int steps = 0}) {
   final t = c.todayTotals;
   final finalSteps = (t?.totalSteps ?? 0) > 0 ? t!.totalSteps : steps;
   final finalKcal = (t?.totalCalories ?? 0) > 0
-      ? normalizeKcal(t!.totalCalories, steps: finalSteps)
-      : normalizeKcal(rawCal, steps: finalSteps);
+      ? totalsKcal(t!.totalCalories)
+      : normalizeKcal(rawCal);
   return (
     steps: finalSteps,
     kcal: finalKcal,

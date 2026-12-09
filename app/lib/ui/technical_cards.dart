@@ -112,7 +112,7 @@ class _ServerCardState extends State<ServerCard> {
                     ),
                     Expanded(
                       child: Text(
-                        '${d.steps} steps · ${normalizeKcal(d.calories, steps: d.steps)} kcal · ${d.distance} m',
+                        '${d.steps} steps · ${normalizeKcal(d.calories)} kcal · ${d.distance} m',
                         style: AppType.caption(p.textSecondary, size: 11.5),
                       ),
                     ),
