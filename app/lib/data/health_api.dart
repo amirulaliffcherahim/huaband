@@ -518,9 +518,7 @@ class HealthApi {
     try {
       final req = await client.getUrl(
           _uri('/api/workouts/fit/${Uri.encodeComponent(canonicalId)}'));
-      if (token.isNotEmpty) {
-        req.headers.set('authorization', 'Bearer $token');
-      }
+      _headers.forEach(req.headers.set);
       final res = await req.close().timeout(timeout);
       if (res.statusCode >= 300) return null;
       final chunks = <int>[];

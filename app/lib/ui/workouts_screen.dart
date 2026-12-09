@@ -14,6 +14,7 @@ import 'design/blurred_sheet.dart';
 import 'design/zen_card.dart';
 import 'design/zen_charts.dart';
 import 'design/zen_segmented_control.dart';
+import 'strava_web_upload_screen.dart';
 import 'widgets/band_status_pill.dart';
 import 'widgets/run_route_map.dart';
 
@@ -1696,15 +1697,6 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   onPressed: () => Navigator.of(ctx).pop('save'),
                   child: const Text('Save'),
                 ),
-                const SizedBox(width: 6),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: p.accent,
-                    foregroundColor: p.onCta,
-                  ),
-                  onPressed: () => Navigator.of(ctx).pop('push'),
-                  child: const Text('Save & Push'),
-                ),
               ],
             ),
           ],
@@ -1712,7 +1704,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
         ),
       ),
     );
-    if (action == 'save' || action == 'push') {
+    if (action == 'save') {
       final carbs = int.tryParse(carbsCtrl.text.trim());
       final fluid = int.tryParse(fluidCtrl.text.trim());
       final ok = await c.saveWorkoutAnnotation({
@@ -1732,10 +1724,6 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
         'notes': notesCtrl.text.trim(),
       });
       var msg = ok ? 'Run log saved & recomputed' : 'Save failed';
-      if (ok && action == 'push') {
-        final pushed = await c.pushWorkoutToStrava(canonicalId);
-        msg = pushed.message;
-      }
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(msg)));
@@ -2190,6 +2178,55 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                                 ),
                               );
                             },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+                      label: const Text('Upload to Strava'),
+                      onPressed: () async {
+                        final canon = 'band_${w.startTime}';
+                        final fit = await c.prepareWorkoutFit(canon);
+                        if (!mounted) return;
+                        if (fit == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content:
+                                    Text('Server .fit unavailable for this run')),
+                          );
+                          return;
+                        }
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => StravaWebUploadScreen(
+                            fitPath: fit.path,
+                            fileName: fit.uri.pathSegments.last,
+                          ),
+                        ));
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      icon: const Icon(Icons.ios_share_rounded, size: 18),
+                      label: const Text('Export .fit'),
+                      onPressed: () async {
+                        final ok =
+                            await c.exportWorkoutFit('band_${w.startTime}');
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                              content: Text(ok
+                                  ? 'Share sheet opened'
+                                  : 'Could not build .fit')),
+                        );
+                      },
                     ),
                   ),
                 ],

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:huawei_protocol/huawei_protocol.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ble/ble_scanner.dart';
 import '../ble/hex_logger.dart';
@@ -475,6 +476,9 @@ class BandController extends ChangeNotifier {
     allowedNotifApps = await sessionStore.loadAllowedNotifApps();
     themeMode = await sessionStore.loadThemeMode();
     simpleMode = await sessionStore.loadSimpleMode();
+    final prefs = await SharedPreferences.getInstance();
+    systemHealthSync = prefs.getBool(_kHealthConnectEnabled) ?? false;
+    if (systemHealthSync) systemHealthStatus = 'Enabled';
     showDeviceTab = await sessionStore.loadShowDeviceTab();
     showVerbose = await sessionStore.loadShowVerbose();
     weatherProvider = await sessionStore.loadWeatherProvider();
@@ -1887,6 +1891,11 @@ class BandController extends ChangeNotifier {
     } finally {
       isLoadingWorkouts = false;
       notifyListeners();
+      // Band sync is the natural moment to refresh Health Connect: the Dec 8
+      // style backfill is the same call, no second code path.
+      if (systemHealthSync && workoutSummaries.isNotEmpty) {
+        syncToSystemHealth();
+      }
     }
   }
 
@@ -1937,7 +1946,7 @@ class BandController extends ChangeNotifier {
     return ok;
   }
 
-  Future<bool> exportWorkoutFit(String canonicalId) async {
+  Future<bool> exportWorkoutFit(String canonicalId, {String? fileName}) async {
     final a = api;
     if (a == null) return false;
     final bytes = await a.fetchWorkoutFitBytes(canonicalId);
@@ -1946,15 +1955,35 @@ class BandController extends ChangeNotifier {
     try {
       await _methodChannel.invokeMethod('shareFile', {
         'bytes': bytes,
-        'fileName': 'huaband-$safe.fit',
+        'fileName': fileName ?? 'huaband-$safe.fit',
         'mimeType': 'application/octet-stream',
-        'title': 'Export .fit (Strava / Health / Intervals)',
+        'title': 'Export .fit (Strava / Intervals / Runalyze)',
       });
       return true;
     } catch (e) {
       logger.logInfo('Export .fit failed: $e');
       return false;
     }
+  }
+
+  /// Fetches the server-built .fit once and caches it in the app cache dir,
+  /// where the Strava WebView file chooser can hand it over.
+  Future<File?> prepareWorkoutFit(String canonicalId) async {
+    final a = api;
+    if (a == null) return null;
+    final safe = canonicalId.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final dir = Directory('${Directory.systemTemp.path}/huaband-fits');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    final file = File('${dir.path}/huaband-$safe.fit');
+    if (await file.exists()) {
+      final age = DateTime.now().difference(await file.lastModified());
+      if (age.inMinutes < 10) return file;
+    }
+    final bytes = await a.fetchWorkoutFitBytes(canonicalId);
+    if (bytes == null || bytes.length < 1024) return null;
+    await file.writeAsBytes(bytes, flush: true);
+    logger.logInfo('FIT cached: ${file.path} (${bytes.length} bytes)');
+    return file;
   }
 
   Future<({bool ok, String message})> pushWorkoutToStrava(
@@ -1970,8 +1999,13 @@ class BandController extends ChangeNotifier {
   final HealthConnectSync _systemHealth = HealthConnectSync();
   bool systemHealthSync = false;
   String? systemHealthStatus;
+  List<ExternalSession> healthConnectExternal = const [];
+
+  static const _kHealthConnectEnabled = 'health_connect_enabled';
 
   Future<void> setSystemHealthSync(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kHealthConnectEnabled, enabled);
     if (enabled) {
       final ok = await _systemHealth.requestPermissions();
       systemHealthSync = ok;
@@ -1993,7 +2027,10 @@ class BandController extends ChangeNotifier {
       samples: stepSamples,
       sleepStages: decodedSleepStages,
       workouts: workoutSummaries,
+      tracks: workoutTracks,
+      device: pairedMac ?? 'unknown',
     );
+    healthConnectExternal = res.external;
     systemHealthStatus = res.message;
     logger.logInfo('System Health: ${res.message}');
     notifyListeners();

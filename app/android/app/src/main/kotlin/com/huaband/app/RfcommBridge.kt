@@ -309,6 +309,61 @@ object RfcommBridge {
                             result.error("SHARE_FILE", e.message, null)
                         }
                     }
+                    "saveToDownloads" -> {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val fileName = call.argument<String>("fileName") ?: "workout.fit"
+                        val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                        if (bytes == null) {
+                            result.error("BAD_ARGS", "bytes required", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val saved = if (android.os.Build.VERSION.SDK_INT >= 29) {
+                                val values = android.content.ContentValues().apply {
+                                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/HuaBand")
+                                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                                }
+                                val resolver = appCtx.contentResolver
+                                val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                    ?: throw java.io.IOException("MediaStore insert failed")
+                                resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                    ?: throw java.io.IOException("openOutputStream failed")
+                                values.clear()
+                                values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                                resolver.update(uri, values, null, null)
+                                "Download/HuaBand/$fileName"
+                            } else {
+                                val dir = java.io.File(
+                                    android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
+                                    "HuaBand"
+                                )
+                                if (!dir.exists()) dir.mkdirs()
+                                val f = java.io.File(dir, fileName)
+                                f.writeBytes(bytes)
+                                f.absolutePath
+                            }
+                            result.success(saved)
+                        } catch (e: Exception) {
+                            result.error("SAVE_DOWNLOADS", e.message, null)
+                        }
+                    }
+                    "openUrl" -> {
+                        val url = call.argument<String>("url")
+                        if (url == null) {
+                            result.error("BAD_ARGS", "url required", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            appCtx.startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("OPEN_URL", e.message, null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

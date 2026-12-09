@@ -169,6 +169,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: (v) => c.setSystemHealthSync(v),
                 ),
               ),
+              if (c.systemHealthSync) ...[
+                Divider(height: 1, color: p.cardBorder),
+                ZenRow(
+                  title: 'Sync workouts to Health Connect',
+                  subtitle: c.healthConnectExternal.isEmpty
+                      ? 'Push every band workout with its GPS route'
+                      : '${c.healthConnectExternal.length} new external run(s) found',
+                  icon: Icons.sync_rounded,
+                  iconColor: p.accent,
+                  onTap: () => _run(() async {
+                    final msg = await c.syncToSystemHealth();
+                    _toast(msg);
+                  }),
+                ),
+              ],
             ],
           ),
         ),

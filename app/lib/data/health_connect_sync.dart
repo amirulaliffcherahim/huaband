@@ -4,11 +4,75 @@ import 'package:health/health.dart';
 import 'package:huawei_protocol/huawei_protocol.dart' as hp;
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// One exercise session that exists in Health Connect but not in HuaBand.
+class ExternalSession {
+  final DateTime start;
+  final DateTime end;
+  final double distanceM;
+  final double kcal;
+  final String source;
+  final String? activityType;
+
+  const ExternalSession({
+    required this.start,
+    required this.end,
+    required this.distanceM,
+    required this.kcal,
+    required this.source,
+    this.activityType,
+  });
+
+  String get label =>
+      '${activityType ?? 'Workout'} · ${(distanceM / 1000).toStringAsFixed(2)} km';
+}
+
+/// Deterministic client record id: re-syncing the same band workout updates the
+/// existing Health Connect session instead of adding a copy.
+String workoutClientRecordId(String device, int number, int startEpochSec) {
+  final mac = device.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+  return 'huaband-workout-$mac-$number-$startEpochSec';
+}
+
+String heartRateClientRecordId(String device, int number, int timestampSec) {
+  final mac = device.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toLowerCase();
+  return 'huaband-hr-$mac-$number-$timestampSec';
+}
+
+/// True when `[start, end)` is the same session as one already known:
+/// start within 180 s and duration within ±15%.
+///
+/// This is the rule that keeps a Strava-origin run (which reaches Health
+/// Connect through another app) from being imported a second time.
+bool isDuplicateWorkout({
+  required DateTime start,
+  required DateTime end,
+  required Iterable<({DateTime start, DateTime end})> existing,
+  Duration startTolerance = const Duration(seconds: 180),
+  double durationTolerance = 0.15,
+}) {
+  final durationS = end.difference(start).inSeconds;
+  if (durationS <= 0) return false;
+  for (final e in existing) {
+    final startDelta = start.difference(e.start).inSeconds.abs();
+    if (startDelta > startTolerance.inSeconds) continue;
+    final otherS = e.end.difference(e.start).inSeconds;
+    if (otherS <= 0) continue;
+    final durationDelta = (durationS - otherS).abs() / otherS;
+    if (durationDelta <= durationTolerance) return true;
+  }
+  return false;
+}
+
 /// Unified Health Connect / Google Fit (Android) & Apple HealthKit (iOS) bridge.
-/// Bidirectional: writes Band data (steps, HR, SpO2, sleep, workouts) to system
-/// health (so Google Fit / Strava can read it) and reads external workouts back.
+///
+/// Writes band data (steps, HR, SpO2, sleep) and — the part that matters for
+/// interoperability — full workouts with a 1 Hz GPS route and per-point HR, so
+/// another health app can read the run. Reads external exercise sessions back
+/// with time-window de-duplication.
 class HealthConnectSync {
-  static const _kSyncedIds = 'health_connect_synced_workouts_v1';
+  static const _kSyncedIds = 'health_connect_synced_workouts_v2';
+
+  static const _routeBatch = 1500;
 
   static final _types = <HealthDataType>[
     HealthDataType.STEPS,
@@ -22,6 +86,7 @@ class HealthConnectSync {
     HealthDataType.WORKOUT,
     HealthDataType.DISTANCE_DELTA,
     HealthDataType.ACTIVE_ENERGY_BURNED,
+    HealthDataType.TOTAL_CALORIES_BURNED,
   ];
 
   static final _permissions =
@@ -52,14 +117,125 @@ class HealthConnectSync {
     return await _health.requestAuthorization(_types, permissions: _permissions);
   }
 
-  Future<({bool ok, int written, int imported, String message})> syncNow({
+  static HealthWorkoutActivityType _activityType(int? bandType) =>
+      switch (bandType) {
+        0x01 || 0x04 || 0x0D => HealthWorkoutActivityType.RUNNING,
+        0x02 || 0x05 || 0x0C => HealthWorkoutActivityType.WALKING,
+        0x03 || 0x06 || 0x17 => HealthWorkoutActivityType.BIKING,
+        0x0A || 0x0B => HealthWorkoutActivityType.SWIMMING_POOL,
+        _ => HealthWorkoutActivityType.OTHER,
+      };
+
+  /// Writes one workout session (+ 1 Hz route + per-point HR) under a stable
+  /// client record id.
+  ///
+  /// Health Connect stores the session's distance and total energy as separate
+  /// records derived from this one call (ids `<cid>:distance` and
+  /// `<cid>:calories`), so writing those types by hand would duplicate them.
+  Future<String?> _writeWorkout({
+    required hp.WorkoutSummary w,
+    required String device,
+    required List<hp.TrackPoint> track,
+    required List<hp.StepSample> samples,
+    required DateTime start,
+    required DateTime end,
+  }) async {
+    final cid = workoutClientRecordId(device, w.number, w.startTime);
+    final uuid = await _health.writeWorkoutDataUUID(
+      activityType: _activityType(w.type),
+      start: start,
+      end: end,
+      totalEnergyBurned: (w.calories ?? 0) > 0 ? w.calories : null,
+      totalDistance: (w.distance ?? 0) > 0 ? w.distance : null,
+      title: w.typeName,
+      clientRecordId: cid,
+      clientRecordVersion: 1,
+      recordingMethod: RecordingMethod.automatic,
+    );
+    if (uuid == null || uuid.isEmpty) return null;
+
+    if (track.length >= 2) {
+      String? builder;
+      try {
+        builder = await _health.startWorkoutRoute();
+        var batch = <WorkoutRouteLocation>[];
+        for (final p in track) {
+          batch.add(WorkoutRouteLocation(
+            latitude: p.latitude,
+            longitude: p.longitude,
+            timestamp: DateTime.fromMillisecondsSinceEpoch(
+              p.timestampSec * 1000,
+              isUtc: true,
+            ),
+            altitude: p.altitude,
+            speed: p.speed,
+          ));
+          if (batch.length >= _routeBatch) {
+            await _health.insertWorkoutRouteData(
+                builderId: builder, locations: batch);
+            batch = <WorkoutRouteLocation>[];
+          }
+        }
+        if (batch.isNotEmpty) {
+          await _health.insertWorkoutRouteData(
+              builderId: builder, locations: batch);
+        }
+        await _health.finishWorkoutRoute(builderId: builder, workoutUuid: uuid);
+      } catch (_) {
+        if (builder != null) {
+          try {
+            await _health.discardWorkoutRoute(builder);
+          } catch (_) {}
+        }
+      }
+    }
+
+    // Minute HR for the run window, idempotent per reading.
+    final endS = w.startTime + w.durationValue.inSeconds;
+    for (final s in samples) {
+      if (s.timestampSec < w.startTime || s.timestampSec > endS) continue;
+      if (s.heartRate < 30 || s.heartRate > 220) continue;
+      final ts = DateTime.fromMillisecondsSinceEpoch(s.timestampSec * 1000);
+      try {
+        await _health.writeHealthData(
+          value: s.heartRate.toDouble(),
+          type: HealthDataType.HEART_RATE,
+          startTime: ts,
+          endTime: ts.add(const Duration(seconds: 1)),
+          clientRecordId:
+              heartRateClientRecordId(device, w.number, s.timestampSec),
+          clientRecordVersion: 1,
+        );
+      } catch (_) {}
+    }
+    return uuid;
+  }
+
+  Future<
+      ({
+        bool ok,
+        int written,
+        int imported,
+        int skipped,
+        String message,
+        List<ExternalSession> external,
+      })> syncNow({
     required hp.FitnessTotalsResponse? totals,
     required List<hp.StepSample> samples,
     required List<hp.SleepStage> sleepStages,
     required List<hp.WorkoutSummary> workouts,
+    Map<int, List<hp.TrackPoint>> tracks = const {},
+    String device = 'unknown',
   }) async {
     if (!await _ensureConfigured()) {
-      return (ok: false, written: 0, imported: 0, message: 'Unsupported platform');
+      return (
+        ok: false,
+        written: 0,
+        imported: 0,
+        skipped: 0,
+        message: 'Unsupported platform',
+        external: const <ExternalSession>[],
+      );
     }
     final granted = await requestPermissions();
     if (!granted) {
@@ -67,9 +243,11 @@ class HealthConnectSync {
         ok: false,
         written: 0,
         imported: 0,
+        skipped: 0,
         message: Platform.isAndroid
             ? 'Health Connect permission not granted'
             : 'Apple Health permission not granted',
+        external: const <ExternalSession>[],
       );
     }
 
@@ -142,59 +320,84 @@ class HealthConnectSync {
       } catch (_) {}
     }
 
-    // 4. Workouts -> Health Connect / Google Fit / Apple Health
+    // 4. Workouts -> Health Connect, with a 1 Hz route and per-point HR.
     final prefs = await SharedPreferences.getInstance();
     final synced = (prefs.getStringList(_kSyncedIds) ?? const []).toSet();
+    var rewritten = 0;
     for (final w in workouts) {
-      final key = '${w.number}_${w.startTime}';
-      if (synced.contains(key)) continue;
       final start = DateTime.fromMillisecondsSinceEpoch(w.startTime * 1000);
       final end = start.add(w.durationValue);
       if (!end.isAfter(start)) continue;
-      final activity = switch (w.type) {
-        0x01 || 0x04 || 0x0D => HealthWorkoutActivityType.RUNNING,
-        0x02 || 0x05 || 0x0C => HealthWorkoutActivityType.WALKING,
-        0x03 || 0x06 => HealthWorkoutActivityType.BIKING,
-        0x07 || 0x08 => HealthWorkoutActivityType.SWIMMING_POOL,
-        _ => HealthWorkoutActivityType.OTHER,
-      };
       try {
-        final ok = await _health.writeWorkoutData(
-          activityType: activity,
+        final uuid = await _writeWorkout(
+          w: w,
+          device: device,
+          track: tracks[w.number] ?? const [],
+          samples: samples,
           start: start,
           end: end,
-          totalEnergyBurned: w.calories,
-          totalDistance: w.distance,
         );
-        if (ok) {
-          synced.add(key);
+        if (uuid != null) {
           written++;
+          final cid = workoutClientRecordId(device, w.number, w.startTime);
+          if (!synced.add(cid)) rewritten++;
         }
       } catch (_) {}
     }
     await prefs.setStringList(_kSyncedIds, synced.toList());
 
-    // 5. Read recent external workouts (ignore HuaBand's own writes to prevent echo loops)
-    var imported = 0;
+    // 5. Read external exercise sessions (30 days) and drop the ones we already
+    //    hold, including our own writes (echo guard).
+    final external = <ExternalSession>[];
+    var skipped = 0;
     try {
+      final bandWindows = <({DateTime start, DateTime end})>[
+        for (final w in workouts)
+          (
+            start: DateTime.fromMillisecondsSinceEpoch(w.startTime * 1000),
+            end: DateTime.fromMillisecondsSinceEpoch(w.startTime * 1000)
+                .add(w.durationValue),
+          ),
+      ];
       final ext = await _health.getHealthDataFromTypes(
         types: const [HealthDataType.WORKOUT],
-        startTime: now.subtract(const Duration(days: 7)),
+        startTime: now.subtract(const Duration(days: 30)),
         endTime: now,
       );
-      imported = ext
-          .where((p) =>
-              p.sourceId != 'com.huaband.app' &&
-              !p.sourceName.toLowerCase().contains('huaband'))
-          .length;
+      for (final p in ext) {
+        final src = '${p.sourceId} ${p.sourceName}'.toLowerCase();
+        if (src.contains('huaband')) {
+          skipped++;
+          continue;
+        }
+        if (isDuplicateWorkout(
+          start: p.dateFrom,
+          end: p.dateTo,
+          existing: bandWindows,
+        )) {
+          skipped++;
+          continue;
+        }
+        external.add(ExternalSession(
+          start: p.dateFrom,
+          end: p.dateTo,
+          distanceM: p.workoutSummary?.totalDistance.toDouble() ?? 0,
+          kcal: p.workoutSummary?.totalEnergyBurned.toDouble() ?? 0,
+          source: p.sourceName,
+          activityType: p.workoutSummary?.workoutType,
+        ));
+      }
     } catch (_) {}
 
-    final storeName = Platform.isIOS ? 'Apple Health' : 'Health Connect / Google Fit';
+    final storeName = Platform.isIOS ? 'Apple Health' : 'Health Connect';
     return (
       ok: true,
       written: written,
-      imported: imported,
-      message: 'Sent $written · read $imported workouts ($storeName)',
+      imported: external.length,
+      skipped: skipped,
+      message: 'Sent $written · $storeName has ${external.length} new, '
+          '$skipped already known${rewritten > 0 ? ' ($rewritten updated)' : ''}',
+      external: external,
     );
   }
 }
