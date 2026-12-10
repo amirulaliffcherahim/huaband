@@ -9,6 +9,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:app/data/app_clock.dart';
 import 'package:app/data/band_controller.dart';
 import 'package:app/data/dashboard_prefs.dart';
 import 'package:app/data/health_api.dart';
@@ -295,6 +296,11 @@ Future<void> _shoot(
 }
 
 void main() {
+  // Pin the UI clock so "today", the 7-day buckets and relative labels render
+  // the same pixels on any date. Without this every golden drifts by a few
+  // hundred pixels just because the calendar moved.
+  appNow = () => DateTime(2026, 12, 10, 9, 30);
+
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     await DashboardPrefs.instance.load();

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:huawei_protocol/huawei_protocol.dart';
 
+import '../data/app_clock.dart';
 import '../data/band_controller.dart';
 import 'design/app_colors.dart';
 import 'design/app_theme.dart';
@@ -92,7 +93,7 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
   }
 
   int _cutoffEpochSec() {
-    final now = DateTime.now();
+    final now = appNow();
     switch (_period) {
       case _MetricPeriod.today:
         return DateTime(now.year, now.month, now.day).millisecondsSinceEpoch ~/
@@ -134,8 +135,8 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
             ? 30
             : 1;
     final anchor = daily.isNotEmpty
-        ? (DateTime.tryParse('${daily.last['day']}') ?? DateTime.now())
-        : DateTime.now();
+        ? (DateTime.tryParse('${daily.last['day']}') ?? appNow())
+        : appNow();
     final start = DateTime(anchor.year, anchor.month, anchor.day)
         .subtract(Duration(days: count - 1));
     return [

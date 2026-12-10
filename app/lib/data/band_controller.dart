@@ -15,6 +15,7 @@ import '../ble/rfcomm_huawei_transport.dart';
 import 'datagovmy_weather.dart';
 import 'health_api.dart';
 import 'health_connect_sync.dart';
+import 'sync_freshness.dart';
 import 'metmalaysia_weather.dart';
 import 'weather_api.dart';
 import 'week_cache.dart';
@@ -146,6 +147,7 @@ class BandController extends ChangeNotifier {
   SequenceFile? lastSequenceFile;
   String lastSequenceName = '';
   List<SleepStage> decodedSleepStages = [];
+  DateTime? _lastStageFetchAt;
   List<int?> decodedSamples = [];
   List<StressEntry> decodedStress = [];
 
@@ -1268,7 +1270,20 @@ class BandController extends ChangeNotifier {
           );
         } catch (_) {}
       }
-      if (decodedSleepStages.isEmpty) {
+
+      // Stage freshness, not emptiness: stages restored from hua-node made this
+      // list non-empty forever, so the band was never asked again after the
+      // first download (2026-12-06 stayed the newest for four days).
+      final newestStage =
+          newestStageSecOf(decodedSleepStages.map((s) => s.timestampSec));
+      // Retry at most every 30 minutes: when the band has no TruSleep data yet
+      // (not worn, not synced to the watch) the download answers with an error,
+      // and paying for that on every 2-minute sync helps nobody.
+      final retryDue = _lastStageFetchAt == null ||
+          DateTime.now().difference(_lastStageFetchAt!) >
+              const Duration(minutes: 30);
+      if (needsSleepStageFetch(newestStage, nowSec) && retryDue) {
+        _lastStageFetchAt = DateTime.now();
         await downloadSequenceFile('sequence_data', days: 3);
       }
       // Pull overnight RRI/SQI (0x10) when present -> SQI + 20% ectopic filter -> Plews HRV.
@@ -1886,6 +1901,11 @@ class BandController extends ChangeNotifier {
         workoutSummaries,
         tracks: workoutTracks,
       );
+
+      // Pull GPS for runs the server has no track for yet. Without this the
+      // uploaded summary carries trackLen 0, the server skips it, and nothing
+      // ever becomes a .fit. Capped so a first sync cannot stall the band link.
+      await _autoFetchNewTracks(now);
     } catch (e) {
       logger.logInfo('Workout load failed: $e');
     } finally {
@@ -1897,6 +1917,30 @@ class BandController extends ChangeNotifier {
         syncToSystemHealth();
       }
     }
+  }
+
+  /// Fetches GPS tracks for the newest runs that still have none, so the
+  /// server can build a .fit for them unattended. At most [_autoTrackMax] per
+  /// sync, and only runs from the last [_autoTrackDays] days.
+  static const _autoTrackMax = 3;
+  static const _autoTrackDays = 14;
+
+  Future<void> _autoFetchNewTracks(int nowSec) async {
+    var fetched = 0;
+    for (final ref in workoutRefs) {
+      if (fetched >= _autoTrackMax) break;
+      if (!ref.hasTrack) continue;
+      if (workoutTracks[ref.number]?.isNotEmpty ?? false) continue;
+      final match = workoutSummaries.where((w) => w.number == ref.number);
+      if (match.isEmpty) continue;
+      if (nowSec - match.first.startTime > _autoTrackDays * 86400) continue;
+      final pts = await fetchWorkoutTrack(ref);
+      if (pts.isNotEmpty) {
+        fetched++;
+        logger.logInfo('Auto-track ${ref.number}: ${pts.length} pts');
+      }
+    }
+    if (fetched > 0) notifyListeners();
   }
 
   Future<bool> syncStrava() async {

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:huawei_protocol/huawei_protocol.dart';
 
+import '../data/app_clock.dart';
 import '../data/band_controller.dart';
 import '../data/health_api.dart';
 import 'design/app_colors.dart';
@@ -57,7 +58,7 @@ class DashboardScreen extends StatelessWidget {
     final analytics = controller.healthAnalytics;
     final sleepEfficiency =
         (analytics?.baselines['sleepEfficiency'] as num?)?.toInt();
-    final now = DateTime.now();
+    final now = appNow();
     final bottomClear = 64.0 + MediaQuery.paddingOf(context).bottom + 36.0;
 
     void open(HealthMetric m) => Navigator.of(context).push(
@@ -140,7 +141,7 @@ class DashboardScreen extends StatelessWidget {
                       };
                       final anchor = DateTime.tryParse(
                               '${analytics.daily.last['day']}') ??
-                          DateTime.now();
+                          appNow();
                       final start = DateTime(anchor.year, anchor.month, anchor.day)
                           .subtract(const Duration(days: 6));
                       return [

@@ -1,5 +1,6 @@
 import 'package:huawei_protocol/huawei_protocol.dart';
 
+import '../data/app_clock.dart';
 import '../data/band_controller.dart';
 
 /// Read-only rollups shared by the Data tab, Metric Detail, and Dashboard so
@@ -24,7 +25,7 @@ int totalsKcal(int raw) => raw <= 0 ? 0 : raw;
 /// The band reports totals=0 while minute samples carry the real counts, so
 /// fall back to summing today's samples.
 ({int steps, int kcal, int metres}) todayActivity(BandController c) {
-  final todayKey = DateTime.now().toIso8601String().substring(0, 10);
+  final todayKey = appNow().toIso8601String().substring(0, 10);
   var steps = 0, rawCal = 0, metres = 0;
   for (final s in c.stepSamples) {
     if (_day(s) != todayKey) continue;
@@ -109,7 +110,7 @@ List<int> recentSpo2(BandController c, {int limit = 120}) {
 
 String relativeTimestampLabel(int epochSec) {
   final dt = DateTime.fromMillisecondsSinceEpoch(epochSec * 1000);
-  final now = DateTime.now();
+  final now = appNow();
   final today = DateTime(now.year, now.month, now.day);
   final sampleDay = DateTime(dt.year, dt.month, dt.day);
   final diffDays = today.difference(sampleDay).inDays;
