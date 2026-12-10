@@ -259,20 +259,92 @@ String sleepStagesDateLabel(BandController c) {
   return months[d.month - 1] + ' ' + d.day.toString();
 }
 
+/// One contiguous sleep session (night or nap), grouped by gaps > 90 min.
+typedef SleepNight = ({
+  String dateLabel,
+  int startSec,
+  int endSec,
+  List<SleepStage> stages,
+  int deep,
+  int light,
+  int rem,
+  int awake,
+  int asleep,
+});
+
+/// Splits all stored [SleepStage] minutes into chronological sessions
+/// (oldest -> newest) so the UI can both show last night on summary cards and
+/// rewind through every historical night in detail view.
+List<SleepNight> groupSleepNights(List<SleepStage> all) {
+  if (all.isEmpty) return const <SleepNight>[];
+  final byTs = <int, SleepStage>{
+    for (final s in all)
+      if (s.timestampSec > 0) s.timestampSec: s,
+  };
+  if (byTs.isEmpty) return const <SleepNight>[];
+  final sorted = byTs.values.toList()
+    ..sort((a, b) => a.timestampSec.compareTo(b.timestampSec));
+
+  final runs = <List<SleepStage>>[];
+  for (final s in sorted) {
+    if (runs.isNotEmpty &&
+        s.timestampSec - runs.last.last.timestampSec <= 90 * 60) {
+      runs.last.add(s);
+    } else {
+      runs.add([s]);
+    }
+  }
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  return [
+    for (final r in runs)
+      () {
+        final deep = r.where((e) => e.isDeep).length;
+        final light = r.where((e) => e.isLight).length;
+        final rem = r.where((e) => e.isRem).length;
+        final awake = r.where((e) => e.isAwake).length;
+        final wake = DateTime.fromMillisecondsSinceEpoch(
+            (r.last.timestampSec + 60) * 1000);
+        return (
+          dateLabel: '${months[wake.month - 1]} ${wake.day}',
+          startSec: r.first.timestampSec,
+          endSec: r.last.timestampSec,
+          stages: r,
+          deep: deep,
+          light: light,
+          rem: rem,
+          awake: awake,
+          asleep: deep + light + rem,
+        );
+      }(),
+  ];
+}
+
+/// The most recent night only.
+///
+/// `decodedSleepStages` holds every night the server returned (several days),
+/// and summary cards must show last night (not the sum of all nights).
+List<SleepStage> lastNightStages(List<SleepStage> all) {
+  final nights = groupSleepNights(all);
+  return nights.isEmpty ? const <SleepStage>[] : nights.last.stages;
+}
+
 ({int deep, int light, int rem, int awake, int asleep}) sleepStages(
   BandController c,
 ) {
-  final s = c.decodedSleepStages;
-  final deep = s.where((e) => e.isDeep).length;
-  final light = s.where((e) => e.isLight).length;
-  final rem = s.where((e) => e.isRem).length;
-  final awake = s.where((e) => e.isAwake).length;
+  final nights = groupSleepNights(c.decodedSleepStages);
+  if (nights.isEmpty) {
+    return (deep: 0, light: 0, rem: 0, awake: 0, asleep: 0);
+  }
+  final n = nights.last;
   return (
-    deep: deep,
-    light: light,
-    rem: rem,
-    awake: awake,
-    asleep: deep + light + rem,
+    deep: n.deep,
+    light: n.light,
+    rem: n.rem,
+    awake: n.awake,
+    asleep: n.asleep,
   );
 }
 

@@ -402,6 +402,92 @@ class DashboardScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 14),
+              Builder(builder: (_) {
+                final series = controller.pmcSnapshot!.series;
+                final rdyVals = <int>[];
+                final rdyLabels = <String>[];
+                final vo2Vals = <int>[];
+                final vo2Labels = <String>[];
+                for (final d in series) {
+                  final rawDate = '${d['date'] ?? ''}';
+                  final parts = rawDate.split('-');
+                  final lbl = parts.length == 3
+                      ? '${parts[1]}/${parts[2]}'
+                      : rawDate;
+                  final r = (d['readiness'] as Map?)?['score'];
+                  if (r is num) {
+                    rdyVals.add(r.round());
+                    rdyLabels.add(lbl);
+                  }
+                  final v = (d['fitness'] as Map?)?['effective_vo2max_30d'];
+                  if (v is num && v > 0) {
+                    vo2Vals.add((v * 10).round());
+                    vo2Labels.add(lbl);
+                  }
+                }
+                if (rdyVals.length < 2 && vo2Vals.length < 2) {
+                  return const SizedBox.shrink();
+                }
+                return Column(
+                  children: [
+                    if (rdyVals.length >= 2) ...[
+                      ZenCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text('Readiness history',
+                                    style: AppType.cardTitle(p.textPrimary)),
+                                const Spacer(),
+                                ZenBadge('${rdyVals.length}d', color: p.accent),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            ZenChart(
+                              values: rdyVals,
+                              labels: rdyLabels,
+                              height: 150,
+                              scrollable: true,
+                              color: p.accent,
+                              format: (v) => '$v / 100',
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    if (vo2Vals.length >= 2) ...[
+                      ZenCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text('Effective VO2max history',
+                                    style: AppType.cardTitle(p.textPrimary)),
+                                const Spacer(),
+                                ZenBadge('${vo2Vals.length}d',
+                                    color: p.chartPace),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            ZenChart(
+                              values: vo2Vals,
+                              labels: vo2Labels,
+                              height: 150,
+                              scrollable: true,
+                              color: p.chartPace,
+                              format: (v) => '${(v / 10).toStringAsFixed(1)} ml/kg',
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                  ],
+                );
+              }),
             ],
             if (controller.pmcSnapshot?.bmiValue != null) ...[
               const SizedBox(height: 14),

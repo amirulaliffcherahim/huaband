@@ -36,6 +36,7 @@ class MetricDetailScreen extends StatefulWidget {
 
 class _MetricDetailScreenState extends State<MetricDetailScreen> {
   _MetricPeriod _period = _MetricPeriod.d7;
+  int? _selectedNightIdx;
 
   BandController get controller => widget.controller;
   HealthMetric get metric => widget.metric;
@@ -158,8 +159,23 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
     final allDaily = analytics?.daily ?? const <Map<String, dynamic>>[];
     final daily = _filterDaily(allDaily);
     final baselines = analytics?.baselines ?? const <String, dynamic>{};
-    final stageCounts = sleepStages(controller);
-    final hero = _hero(stageCounts);
+    final sleepNights = metric == HealthMetric.sleep
+        ? groupSleepNights(controller.decodedSleepStages)
+        : const <SleepNight>[];
+    final activeNight = sleepNights.isEmpty
+        ? null
+        : sleepNights[(_selectedNightIdx ?? (sleepNights.length - 1))
+            .clamp(0, sleepNights.length - 1)];
+    final stageCounts = activeNight != null
+        ? (
+            deep: activeNight.deep,
+            light: activeNight.light,
+            rem: activeNight.rem,
+            awake: activeNight.awake,
+            asleep: activeNight.asleep,
+          )
+        : sleepStages(controller);
+    final hero = _hero(stageCounts, sleepDateLabel: activeNight?.dateLabel);
 
     final ordered = [...controller.stepSamples]
       ..sort((a, b) => a.timestampSec.compareTo(b.timestampSec));
@@ -1057,8 +1073,8 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
 
   Widget _sleepChart(BuildContext context) {
     final p = context.palette;
-    final stages = controller.decodedSleepStages;
-    if (stages.isEmpty) {
+    final nights = groupSleepNights(controller.decodedSleepStages);
+    if (nights.isEmpty) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1069,20 +1085,75 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
         ],
       );
     }
+    final idx = (_selectedNightIdx ?? (nights.length - 1))
+        .clamp(0, nights.length - 1);
+    final night = nights[idx];
     final records = [
-      for (final st in stages)
+      for (final st in night.stages)
         (timestampSec: st.timestampSec, stage: st.name.toLowerCase()),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Sleep depth & overnight HR',
-            style: AppType.cardTitle(p.textPrimary)),
+        Row(
+          children: [
+            Expanded(
+              child: Text('Sleep depth & overnight HR',
+                  style: AppType.cardTitle(p.textPrimary)),
+            ),
+            if (nights.length > 1) ...[
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.chevron_left_rounded,
+                    color: idx > 0 ? p.textPrimary : p.textMuted),
+                onPressed: idx > 0
+                    ? () => setState(() => _selectedNightIdx = idx - 1)
+                    : null,
+              ),
+              Text(
+                night.dateLabel,
+                style: AppType.numeric(p.textPrimary, size: 12.5, weight: 700),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.chevron_right_rounded,
+                    color: idx < nights.length - 1
+                        ? p.textPrimary
+                        : p.textMuted),
+                onPressed: idx < nights.length - 1
+                    ? () => setState(() => _selectedNightIdx = idx + 1)
+                    : null,
+              ),
+            ],
+          ],
+        ),
         const SizedBox(height: 4),
         Text(
           'Each ribbon is time spent in that stage; coral line is overnight HR.',
           style: AppType.caption(p.textMuted, size: 11.5),
         ),
+        if (nights.length > 1) ...[
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            reverse: true,
+            child: Row(
+              children: [
+                for (var i = 0; i < nights.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(
+                          '${nights[i].dateLabel} · ${durationLabel(nights[i].asleep)}'),
+                      selected: i == idx,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setState(() => _selectedNightIdx = i),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
         ZenSleepHrChart(
           sleepSamples: records,
@@ -1092,12 +1163,29 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
                 (timestampSec: s.timestampSec, hr: s.heartRate),
           ],
         ),
+        if (nights.length > 1) ...[
+          const SizedBox(height: 20),
+          Text('Nightly sleep history (${nights.length} nights)',
+              style: AppType.cardTitle(p.textPrimary)),
+          const SizedBox(height: 10),
+          ZenBarChart(
+            bars: [
+              for (final n in nights) (label: n.dateLabel, value: n.asleep),
+            ],
+            highlightIndex: idx,
+            height: 150,
+            color: Brand.sleepDeep,
+            format: (v) => durationLabel(v),
+          ),
+        ],
       ],
     );
   }
 
   ({String value, String unit, String? subtitle}) _hero(
-      ({int deep, int light, int rem, int awake, int asleep}) sleep) {
+    ({int deep, int light, int rem, int awake, int asleep}) sleep, {
+    String? sleepDateLabel,
+  }) {
     switch (metric) {
       case HealthMetric.steps:
         return (
@@ -1113,7 +1201,11 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
           subtitle: last?.whenLabel,
         );
       case HealthMetric.sleep:
-        return (value: durationLabel(sleep.asleep), unit: '', subtitle: null);
+        return (
+          value: durationLabel(sleep.asleep),
+          unit: '',
+          subtitle: sleepDateLabel,
+        );
       case HealthMetric.spo2:
         final last = latestSpo2Reading(controller);
         return (

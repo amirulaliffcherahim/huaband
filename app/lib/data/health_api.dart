@@ -345,22 +345,26 @@ class HealthApi {
   }
 
   Future<List<SleepStage>> sleepStages(String device,
-      {int limit = 3000}) async {
+      {int limit = 10000}) async {
     final m = await _request(
         'GET',
         _uri('/api/health/sleep_stages',
             {'device': device, 'limit': '$limit'}));
     final list = (m?['stages'] as List?) ?? const [];
-    const nameToStatus = {'awake': 1, 'light': 2, 'deep': 3, 'rem': 4};
+    // Gadgetbridge HuaweiSleepSessionProvider: 1 light, 2 rem, 3 deep, 4 awake, 5 nap(light).
+    // Prefer the raw `status` byte from the band when valid (1..5) so older
+    // rows written under the old shifted table self-heal on read.
+    const nameToStatus = {'light': 1, 'rem': 2, 'deep': 3, 'awake': 4};
     return [
       for (final raw in list)
         if (raw is Map)
-          SleepStage(
-            (raw['ts'] as num?)?.toInt() ?? 0,
-            nameToStatus[raw['name']?.toString()] ??
-                (raw['status'] as num?)?.toInt() ??
-                0,
-          ),
+          () {
+            final rawStatus = (raw['status'] as num?)?.toInt() ?? 0;
+            final code = (rawStatus >= 1 && rawStatus <= 5)
+                ? rawStatus
+                : (nameToStatus[raw['name']?.toString()] ?? rawStatus);
+            return SleepStage((raw['ts'] as num?)?.toInt() ?? 0, code);
+          }(),
     ];
   }
 

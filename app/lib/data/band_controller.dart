@@ -148,6 +148,18 @@ class BandController extends ChangeNotifier {
   String lastSequenceName = '';
   List<SleepStage> decodedSleepStages = [];
   DateTime? _lastStageFetchAt;
+
+  /// Appends/updates sleep stages by timestamp without discarding older nights.
+  void _mergeSleepStages(List<SleepStage> incoming) {
+    if (incoming.isEmpty) return;
+    final byTs = <int, SleepStage>{
+      for (final s in decodedSleepStages) s.timestampSec: s,
+      for (final s in incoming)
+        if (s.timestampSec > 0) s.timestampSec: s,
+    };
+    decodedSleepStages = byTs.values.toList()
+      ..sort((a, b) => a.timestampSec.compareTo(b.timestampSec));
+  }
   List<int?> decodedSamples = [];
   List<StressEntry> decodedStress = [];
 
@@ -583,15 +595,13 @@ class BandController extends ChangeNotifier {
       if (s.latestTotals != null) todayTotals = s.latestTotals;
     }
     healthAnalytics = await a.analytics(pairedMac ?? '', days: analyticsDays);
-    if (decodedSleepStages.isEmpty) {
-      try {
-        final serverStages = await a.sleepStages(pairedMac ?? '');
-        if (serverStages.isNotEmpty) {
-          decodedSleepStages = serverStages;
-          logger.logInfo('Sleep stages from hua-node: ${serverStages.length}');
-        }
-      } catch (_) {}
-    }
+    try {
+      final serverStages = await a.sleepStages(pairedMac ?? '');
+      if (serverStages.isNotEmpty) {
+        _mergeSleepStages(serverStages);
+        logger.logInfo('Sleep stages from hua-node: ${decodedSleepStages.length}');
+      }
+    } catch (_) {}
     savedRunPlans = await a.runPlans(pairedMac ?? '');
     savedRunSchedules = await a.runSchedules(pairedMac ?? '');
     // Second attempt at the summary if the first failed.
@@ -1675,15 +1685,15 @@ class BandController extends ChangeNotifier {
           'type=0x${file.fileType.toRadixString(16)}');
 
       if (wireName.contains('sleep') || dictId == DictType2C.sleepDetails) {
-        decodedSleepStages = [
+        final fresh = [
           for (final r in file.records)
             ...decodeSleepStages(r.details, r.startTime),
         ];
-        logger.logInfo('  sleep: ${decodedSleepStages.length} stage minutes '
-            '(${decodedSleepStages.where((s) => s.isDeep).length} deep, '
-            '${decodedSleepStages.where((s) => s.isRem).length} rem)');
-        await api?.uploadSleepStages(
-            pairedMac ?? 'unknown', decodedSleepStages);
+        _mergeSleepStages(fresh);
+        logger.logInfo('  sleep: ${fresh.length} fresh / ${decodedSleepStages.length} total stage min '
+            '(${fresh.where((s) => s.isDeep).length} deep, '
+            '${fresh.where((s) => s.isRem).length} rem)');
+        await api?.uploadSleepStages(pairedMac ?? 'unknown', fresh);
       } else {
         decodedSamples = [
           for (final r in file.records) ...decodePerSecondSamples(r.details),
