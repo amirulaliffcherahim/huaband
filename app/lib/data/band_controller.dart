@@ -666,6 +666,9 @@ class BandController extends ChangeNotifier {
       if (results[6] != null) achievements = results[6] as AchievementsSnapshot;
       if (results[7] != null) topRecords = results[7] as RecordsSnapshot;
       if (results[8] != null) riskSnapshot = results[8] as RiskSnapshot;
+      if (isConnected) {
+        await syncProfileToBand();
+      }
     } catch (e) {
       logger.logInfo('Strava/endurance fetch skipped: $e');
     }
