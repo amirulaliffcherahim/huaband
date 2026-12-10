@@ -262,9 +262,16 @@ class DashboardScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  sleep.asleep > 0
-                      ? '${sleepEfficiency != null ? '$sleepEfficiency% efficiency · ' : ''}Tap for the full stage timeline'
-                      : 'No sleep stages synced yet',
+                  sleep.asleep == 0
+                      ? 'No sleep stages synced yet'
+                      : sleepStagesAreStale(controller)
+                          ? 'Stages from ' +
+                              sleepStagesDateLabel(controller) +
+                              ' - last night has not synced. Tap for the timeline.'
+                          : (sleepEfficiency != null
+                              ? sleepEfficiency.toString() +
+                                  '% efficiency - tap for the full stage timeline'
+                              : 'Tap for the full stage timeline'),
                   style: AppType.caption(p.textMuted, size: 11.5),
                 ),
               ],

@@ -310,23 +310,22 @@ List<int?> decodePerSecondSamples(Uint8List details) => [
 // Per-type detail decoders
 // ---------------------------------------------------------------------------
 
-/// Why a sleep stage is named what it is: the band's `status` byte is its own
-/// enum, not a shared one, so the mapping is best-effort and the raw code is
-/// always preserved on [SleepStage.rawStatus].
+/// The band's TruSleep `status` byte. Codes come from Gadgetbridge's
+/// `HuaweiSleepSessionProvider.sleepStageToActivityKind` (checked against the
+/// shipped source): 1 light, 2 rem, 3 deep, 4 awake, 5 light (nap).
+///
+/// The previous table was shifted by one — it called code 1 "awake", which made
+/// a normal night read 47% awake.
 class SleepStageNames {
   static const Map<int, String> byCode = {
-    0: 'unknown',
-    1: 'awake',
-    2: 'light',
+    1: 'light',
+    2: 'rem',
     3: 'deep',
-    4: 'rem',
-    5: 'awake',
-    6: 'light',
-    7: 'deep',
-    8: 'rem',
+    4: 'awake',
+    5: 'light', // nap
   };
 
-  static String of(int code) => byCode[code] ?? 'stage$code';
+  static String of(int code) => byCode[code] ?? 'unknown';
 }
 
 class SleepStage {
@@ -346,16 +345,16 @@ class SleepStage {
 }
 
 /// TruSleep detail blob: little-endian runs of `duration i32 | status u8 |
-/// extra[3]`, where `duration` is in seconds and must divide by 60. Each run is
-/// expanded into one [SleepStage] per minute.
+/// extra[3]` — 8 bytes per record, `duration` in seconds and divisible by 60.
+/// Each run expands into one [SleepStage] per minute.
 List<SleepStage> decodeSleepStages(Uint8List details, int startTimeSec) {
-  if (details.length % 4 != 0) return const [];
+  if (details.isEmpty || details.length % 8 != 0) return const [];
   final view = ByteData.sublistView(details);
   final out = <SleepStage>[];
   var time = startTimeSec;
 
   var offset = 0;
-  while (details.length - offset >= 4) {
+  while (details.length - offset >= 8) {
     final duration = view.getInt32(offset, Endian.little);
     final status = details[offset + 4];
     offset += 8; // duration(4) + status(1) + extra(3)

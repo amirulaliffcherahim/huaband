@@ -1,6 +1,7 @@
 import 'package:huawei_protocol/huawei_protocol.dart';
 
 import '../data/app_clock.dart';
+import '../data/sync_freshness.dart';
 import '../data/band_controller.dart';
 
 /// Read-only rollups shared by the Data tab, Metric Detail, and Dashboard so
@@ -234,6 +235,29 @@ List<String> sampleClockLabels(BandController c, {int limit = 120}) => [
             .toIso8601String()
             .substring(11, 16),
     ];
+
+/// Newest stage minute (epoch s) currently held, 0 when none.
+int newestSleepStageSec(BandController c) =>
+    newestStageSecOf(c.decodedSleepStages.map((s) => s.timestampSec));
+
+/// True when the stages on screen are not from last night. The band stopped
+/// uploading on 2026-12-06 and the card showed that night as "today", which is
+/// exactly the wrong thing to show.
+bool sleepStagesAreStale(BandController c, {int maxAgeHours = 36}) =>
+    needsSleepStageFetch(
+      newestSleepStageSec(c),
+      appNow().millisecondsSinceEpoch ~/ 1000,
+      maxAgeHours: maxAgeHours,
+    );
+
+/// "Dec 6" for the night the stages belong to.
+String sleepStagesDateLabel(BandController c) {
+  final newest = newestSleepStageSec(c);
+  if (newest <= 0) return "-";
+  final d = DateTime.fromMillisecondsSinceEpoch(newest * 1000);
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return months[d.month - 1] + ' ' + d.day.toString();
+}
 
 ({int deep, int light, int rem, int awake, int asleep}) sleepStages(
   BandController c,

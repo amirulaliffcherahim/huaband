@@ -107,8 +107,8 @@ Uint8List stressBlob(List<({int start, int end, int score, int level})> rows) {
 void sleepAndStressTests() {
   test('sleep stages expand per minute', () {
     final blob = Uint8List.fromList([
-      ...sleepRun(180, 2), // 3 minutes light
-      ...sleepRun(60, 3), // 1 minute deep
+      ...sleepRun(180, 1), // 3 minutes light (1 = light)
+      ...sleepRun(60, 3), // 1 minute deep (3 = deep)
     ]);
     final stages = decodeSleepStages(blob, 1796200000);
     expect(stages.length, 4);
@@ -121,7 +121,7 @@ void sleepAndStressTests() {
     final blob = Uint8List.fromList([
       ...sleepRun(180, 0), // status 0 -> skip
       ...sleepRun(90, 2), // not divisible by 60 -> skip
-      ...sleepRun(60, 1), // ok
+      ...sleepRun(60, 4), // ok (4 = awake)
     ]);
     final stages = decodeSleepStages(blob, 1000);
     expect(stages.length, 1);
