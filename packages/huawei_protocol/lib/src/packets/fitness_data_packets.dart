@@ -245,17 +245,29 @@ class UserInfoPacket {
     int? heightCm,
     int? weightKg,
     int? age,
+    int? birthdayEncoded, // (year << 16) | (month << 8) | day
     int? gender, // 1 = male, 2 = female
     int? walkStepCm,
     int? runStepCm,
+    int? vo2Max, // tag 0x08 (VO2max / Running Ability sync)
+    int? vo2TimeSec, // tag 0x09 (measurement epoch seconds)
   }) {
     final tlv = HuaweiTlv();
     if (heightCm != null && heightCm > 0) tlv.putByte(0x01, heightCm.clamp(50, 250));
     if (weightKg != null && weightKg > 0) tlv.putByte(0x02, weightKg.clamp(20, 250));
     if (age != null && age > 0) tlv.putByte(0x03, age.clamp(5, 120));
+    if (birthdayEncoded != null && birthdayEncoded > 0) {
+      tlv.putInt(0x04, birthdayEncoded);
+    }
     if (gender != null) tlv.putByte(0x05, gender);
     if (walkStepCm != null && walkStepCm > 0) tlv.putByte(0x06, walkStepCm.clamp(30, 150));
     if (runStepCm != null && runStepCm > 0) tlv.putByte(0x07, runStepCm.clamp(40, 200));
+    if (vo2Max != null && vo2Max > 0) {
+      tlv.putInt(0x08, vo2Max);
+      if (vo2TimeSec != null && vo2TimeSec > 0) {
+        tlv.putInt(0x09, vo2TimeSec);
+      }
+    }
     return HuaweiFrameCodec.encodePacket(
       params: params,
       serviceId: FitnessDataService.id,

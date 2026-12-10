@@ -203,18 +203,26 @@ class HealthTogglePacket {
   }
 }
 
-/// `07/28` — six ascending zone boundaries in bpm (zone1..zone5 lower bounds +
-/// the top of zone 5 in the official payload).
-class HrZonesPacket {
+/// `07/28` — running pace zone boundaries in **seconds per km** (descending,
+/// slowest to fastest: Jog / Marathon / Lactate / Anaerobic End / Anaerobic Pwr
+/// / Max). Verified against Huawei Health captures (`01=02b3..06=0193` = 691..403 s/km).
+///
+/// NOTE: earlier code mislabelled this as HR zones and sent BPM here. Real HR
+/// zones are `07/21` ([HeartRateZoneConfigPacket]).
+class RunPaceConfigPacket {
   static const int cmdId = 0x28;
 
-  static List<Uint8List> encodeRequest(ParamsProvider params, List<int> zones) {
-    if (zones.length != 6) {
-      throw ArgumentError.value(zones, 'zones', 'need exactly 6 values');
+  static List<Uint8List> encodeRequest(
+    ParamsProvider params,
+    List<int> paceSecPerKm,
+  ) {
+    if (paceSecPerKm.length != 6) {
+      throw ArgumentError.value(
+          paceSecPerKm, 'paceSecPerKm', 'need exactly 6 pace bounds (s/km)');
     }
     final tlv = HuaweiTlv();
     for (var i = 0; i < 6; i++) {
-      tlv.putShort(i + 1, zones[i]);
+      tlv.putShort(i + 1, paceSecPerKm[i].clamp(120, 1200));
     }
     return HuaweiFrameCodec.encodePacket(
       params: params,
@@ -228,6 +236,66 @@ class HrZonesPacket {
   static List<int> parse(HuaweiTlv tlv) =>
       [for (var i = 1; i <= 6; i++) tlv.getShort(i)];
 }
+
+/// `07/21` — extended Heart Rate Zones config (`HeartRateZoneConfigPacket`,
+/// Gadgetbridge `FitnessData.HeartRateZoneConfigPacket.id_extended`).
+///
+/// Sends both MHR (tags `02..06`) and HRR/Karvonen (tags `0D..11`) 5-zone
+/// boundaries, `maxHr` (`07`, `0B`), `restingHr` (`0C`), `method` (`0A`:
+/// 0=MHR, 1=HRR, 2=LTHR), and high-HR warning (`08`, `09`).
+class HeartRateZoneConfigPacket {
+  static const int cmdId = 0x21;
+
+  static List<Uint8List> encodeRequest(
+    ParamsProvider params, {
+    required List<int> zones6, // [z1, z2, z3, z4, z5, maxHr]
+    int restingHr = 57,
+    int method = 1, // 0=MHR, 1=HRR (Karvonen), 2=LTHR
+    bool warningEnabled = true,
+    int? warningLimit,
+  }) {
+    if (zones6.length != 6) {
+      throw ArgumentError.value(zones6, 'zones6', 'need 6 ascending bpm values');
+    }
+    final maxHr = zones6[5].clamp(120, 220);
+    final rhr = restingHr.clamp(35, 110);
+    final warn = (warningLimit ?? maxHr).clamp(120, 220);
+    final mhrZones = [
+      (maxHr * 0.50).round().clamp(60, 220),
+      (maxHr * 0.60).round().clamp(60, 220),
+      (maxHr * 0.70).round().clamp(60, 220),
+      (maxHr * 0.80).round().clamp(60, 220),
+      (maxHr * 0.90).round().clamp(60, 220),
+    ];
+    final sub = HuaweiTlv()
+      ..putByte(0x08, warningEnabled ? 1 : 0)
+      ..putByte(0x09, warn)
+      ..putByte(0x02, mhrZones[0])
+      ..putByte(0x03, mhrZones[1])
+      ..putByte(0x04, mhrZones[2])
+      ..putByte(0x05, mhrZones[3])
+      ..putByte(0x06, mhrZones[4])
+      ..putByte(0x07, maxHr)
+      ..putByte(0x0B, maxHr)
+      ..putByte(0x0A, method.clamp(0, 2))
+      ..putByte(0x0C, rhr)
+      ..putByte(0x0D, zones6[0].clamp(60, 220))
+      ..putByte(0x0E, zones6[1].clamp(60, 220))
+      ..putByte(0x0F, zones6[2].clamp(60, 220))
+      ..putByte(0x10, zones6[3].clamp(60, 220))
+      ..putByte(0x11, zones6[4].clamp(60, 220));
+    return HuaweiFrameCodec.encodePacket(
+      params: params,
+      serviceId: 0x07,
+      commandId: cmdId,
+      tlv: HuaweiTlv()..putTlv(0x81, sub),
+      encrypted: true,
+    );
+  }
+}
+
+/// Legacy alias kept for source compatibility — delegates to [RunPaceConfigPacket].
+typedef HrZonesPacket = RunPaceConfigPacket;
 
 /// `01/04` — date/time format (`dateFormat`: 1=MM-DD, 2=DD-MM; `timeFormat`: 1=12h, 2=24h).
 class DateFormatPacket {

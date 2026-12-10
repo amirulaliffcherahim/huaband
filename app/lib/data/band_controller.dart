@@ -1621,8 +1621,47 @@ class BandController extends ChangeNotifier {
     final t = _transport;
     final pr = _params;
     if (t == null || pr == null) return;
-    await t.sendFrames(HrZonesPacket.encodeRequest(pr, zones));
-    logger.logInfo('HR zones -> $zones');
+    final rhr = (healthAnalytics?.physiology['rhr'] as num?)?.round() ??
+        (healthAnalytics?.baselines['rhr7d'] as num?)?.round() ??
+        57;
+    await t.sendFrames(HeartRateZoneConfigPacket.encodeRequest(
+      pr,
+      zones6: zones,
+      restingHr: rhr,
+      method: 1, // HRR / Karvonen
+    ));
+    logger.logInfo('HR zones -> band (07/21): $zones (rhr=$rhr)');
+  }
+
+  /// Pushes the 6 running pace zone boundaries (seconds/km, descending slowest
+  /// -> fastest) to the band via `07/28` (`RunPaceConfigPacket`), derived from
+  /// the server's VDOT / heat-adjusted pace zones.
+  Future<void> pushRunPaceZones() async {
+    final t = _transport;
+    final pr = _params;
+    if (t == null || pr == null) return;
+    final z = heatPaces?.zones;
+    if (z == null || z.isEmpty) return;
+    final e = z['E']?.adjustedSecPerKm;
+    final m = z['M']?.adjustedSecPerKm;
+    final th = z['T']?.adjustedSecPerKm;
+    final iv = z['I']?.adjustedSecPerKm;
+    final r = z['R']?.adjustedSecPerKm;
+    if (e == null || e.length < 2 || m == null || th == null || iv == null) {
+      return;
+    }
+    // 6 descending pace bounds (s/km): Easy-slow, Easy-fast, Marathon,
+    // Threshold, Interval, Repetition (fastest).
+    final paces = <int>[
+      e[1],
+      e[0],
+      m.first,
+      th.first,
+      iv.first,
+      (r != null && r.isNotEmpty) ? r.first : (iv.first - 25).clamp(180, 900),
+    ];
+    await t.sendFrames(RunPaceConfigPacket.encodeRequest(pr, paces));
+    logger.logInfo('Run pace zones -> band (07/28): $paces s/km');
   }
 
   // ------------------------------------------------- F2 sequence data (2C)
@@ -2134,28 +2173,65 @@ class BandController extends ChangeNotifier {
     }
   }
 
-  /// Push Strava athlete profile (weight/sex) to the band via `07/02`.
+  /// Push athlete profile (weight/sex/VO2max), HR zones (`07/21`), and running
+  /// pace zones (`07/28`) to the band so Running Ability and zones stay aligned.
   Future<void> syncProfileToBand() async {
     final t = _transport;
     final pr = _params;
+    if (t == null || pr == null) return;
+
+    // 1. User profile + VO2max / Running Ability (`07/02`)
     final ath = stravaStats?.athlete;
-    if (t == null || pr == null || ath == null) return;
-    final wKg = ath.weightKg?.round();
-    final gender = ath.sex.toUpperCase() == 'M'
+    final wKg = ath?.weightKg?.round();
+    final gender = ath?.sex.toUpperCase() == 'M'
         ? 1
-        : ath.sex.toUpperCase() == 'F'
+        : ath?.sex.toUpperCase() == 'F'
             ? 2
             : null;
-    if (wKg == null && gender == null) return;
+    final vo2Raw = pmcSnapshot?.vdotCurrent ??
+        (healthAnalytics?.physiology['vo2Max'] as num?)?.toDouble();
+    final vo2Int = (vo2Raw != null && vo2Raw > 10) ? vo2Raw.round() : null;
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    if (wKg != null || gender != null || vo2Int != null) {
+      try {
+        await t.sendFrames(UserInfoPacket.encodeRequest(
+          pr,
+          weightKg: wKg,
+          gender: gender,
+          vo2Max: vo2Int,
+          vo2TimeSec: vo2Int != null ? nowSec : null,
+        ));
+        logger.logInfo(
+            'Athlete profile -> band (07/02): weight=${wKg}kg sex=${ath?.sex} vo2=$vo2Int');
+      } catch (e) {
+        logger.logInfo('Athlete profile push failed: $e');
+      }
+    }
+
+    // 2. Align HR zones with server Karvonen zones if still on factory defaults
+    final srvZones = (healthAnalytics?.physiology['karvonenZones'] as List?)
+        ?.whereType<num>()
+        .map((n) => n.round())
+        .toList();
+    if (srvZones != null && srvZones.length == 6) {
+      final isDefault = hrZones.length == 6 &&
+          hrZones[0] == 120 &&
+          hrZones[5] == 190;
+      if (isDefault) {
+        await updateHrZones(srvZones);
+      }
+    }
     try {
-      await t.sendFrames(UserInfoPacket.encodeRequest(
-        pr,
-        weightKg: wKg,
-        gender: gender,
-      ));
-      logger.logInfo('Athlete profile -> band (07/02): weight=${wKg}kg sex=${ath.sex}');
+      await setHrZones(hrZones);
     } catch (e) {
-      logger.logInfo('Athlete profile push failed: $e');
+      logger.logInfo('HR zones push failed: $e');
+    }
+
+    // 3. Running pace zones (`07/28`) from VDOT / heat-adjusted paces
+    try {
+      await pushRunPaceZones();
+    } catch (e) {
+      logger.logInfo('Run pace zones push failed: $e');
     }
   }
 
