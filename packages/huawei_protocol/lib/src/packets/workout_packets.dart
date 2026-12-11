@@ -327,6 +327,15 @@ class TrackPoint {
   final int? heartRate;
   /// Per-point cadence (spm), when the 17/0A sample stream was merged in.
   final int? cadence;
+  /// Running dynamics from 17/0A (null when the band did not report them).
+  final int? strideLengthMm;
+  final int? groundContactMs;
+  final int? verticalOscillation;
+  final int? foreFootPct;
+  final int? midFootPct;
+  final int? backFootPct;
+  final int? impact;
+  final int? eversionDeg;
 
   const TrackPoint({
     required this.timestampSec,
@@ -336,7 +345,53 @@ class TrackPoint {
     this.speed,
     this.heartRate,
     this.cadence,
+    this.strideLengthMm,
+    this.groundContactMs,
+    this.verticalOscillation,
+    this.foreFootPct,
+    this.midFootPct,
+    this.backFootPct,
+    this.impact,
+    this.eversionDeg,
   });
+
+  bool get hasGait =>
+      strideLengthMm != null ||
+      groundContactMs != null ||
+      verticalOscillation != null ||
+      foreFootPct != null;
+
+  TrackPoint copyWith({
+    double? altitude,
+    double? speed,
+    int? heartRate,
+    int? cadence,
+    int? strideLengthMm,
+    int? groundContactMs,
+    int? verticalOscillation,
+    int? foreFootPct,
+    int? midFootPct,
+    int? backFootPct,
+    int? impact,
+    int? eversionDeg,
+  }) =>
+      TrackPoint(
+        timestampSec: timestampSec,
+        latitude: latitude,
+        longitude: longitude,
+        altitude: altitude ?? this.altitude,
+        speed: speed ?? this.speed,
+        heartRate: heartRate ?? this.heartRate,
+        cadence: cadence ?? this.cadence,
+        strideLengthMm: strideLengthMm ?? this.strideLengthMm,
+        groundContactMs: groundContactMs ?? this.groundContactMs,
+        verticalOscillation: verticalOscillation ?? this.verticalOscillation,
+        foreFootPct: foreFootPct ?? this.foreFootPct,
+        midFootPct: midFootPct ?? this.midFootPct,
+        backFootPct: backFootPct ?? this.backFootPct,
+        impact: impact ?? this.impact,
+        eversionDeg: eversionDeg ?? this.eversionDeg,
+      );
 }
 
 /// Minimal GPX 1.1 writer — good enough for Strava / Komoot imports.
@@ -482,6 +537,34 @@ class WorkoutSample {
   final int? cadenceSpm;
   final int? stepRate;
   final int? calories;
+  // --- outer bitmap extras ---
+  final int? speedCmS;      // bit 1, u16 (unit unverified: assume cm/s)
+  final int? altitudeM;     // bit 5, int32 (unit unverified)
+  final int? strokeRate;    // bit 4
+  final int? swolf;         // bit 3
+  final int? frequency;     // bit 8
+  final int? cyclingPower;  // bit 9
+  // --- inner (gait) bitmap, 23 fields ---
+  final int? cadenceRaw;    // bit 0 (same value as cadenceSpm when present)
+  final int? stepLengthMm;  // bit 1
+  final int? groundContactMs; // bit 2
+  final int? impact;        // bit 3
+  final int? verticalOscillation; // bit 4 (Gadgetbridge: swingAngle)
+  final int? foreFootPct;   // bit 5
+  final int? midFootPct;    // bit 6
+  final int? backFootPct;   // bit 7
+  final int? eversionDeg;   // bit 8
+  final int? hangTimeMs;    // bit 9
+  final int? impactHangRate; // bit 10
+  final int? rideCadence;   // bit 11
+  final int? ap;            // bit 12  (u16/10)
+  final int? vo;            // bit 13  (u16/10)
+  final int? gtb;           // bit 14  (u16/100)
+  final int? vr;            // bit 15  (u16/10)
+  final int? ceiling;       // bit 16
+  final int? temperatureC;  // bit 17
+  final int? spo2Pct;       // bit 18
+  final int? cns;           // bit 19
 
   const WorkoutSample({
     required this.timestampSec,
@@ -489,7 +572,42 @@ class WorkoutSample {
     this.cadenceSpm,
     this.stepRate,
     this.calories,
+    this.speedCmS,
+    this.altitudeM,
+    this.strokeRate,
+    this.swolf,
+    this.frequency,
+    this.cyclingPower,
+    this.cadenceRaw,
+    this.stepLengthMm,
+    this.groundContactMs,
+    this.impact,
+    this.verticalOscillation,
+    this.foreFootPct,
+    this.midFootPct,
+    this.backFootPct,
+    this.eversionDeg,
+    this.hangTimeMs,
+    this.impactHangRate,
+    this.rideCadence,
+    this.ap,
+    this.vo,
+    this.gtb,
+    this.vr,
+    this.ceiling,
+    this.temperatureC,
+    this.spo2Pct,
+    this.cns,
   });
+
+  /// True when any running-dynamics field is non-null.
+  bool get hasGait =>
+      stepLengthMm != null ||
+      groundContactMs != null ||
+      verticalOscillation != null ||
+      foreFootPct != null ||
+      impact != null ||
+      eversionDeg != null;
 }
 
 /// Header + records of one `17/0A` page.
@@ -566,20 +684,54 @@ WorkoutSeries? parseWorkoutSeries(HuaweiTlv tlv) {
     int? cadence;
     int? stepRate;
     int? calories;
+    int? speedCmS;
+    int? altitudeM;
+    int? strokeRate;
+    int? swolf;
+    int? frequency;
+    int? cyclingPower;
+    // inner (gait) fields
+    int? iCadence, iStepLen, iGct, iImpact, iSwing, iFore, iMid, iBack;
+    int? iEversion, iHang, iImpactHang, iRideCad, iAp, iVo, iGtb, iVr;
+    int? iCeiling, iTemp, iSpo2, iCns;
 
     for (var bit = 0; bit < _outerFieldBytes.length; bit++) {
       if ((bitmap & (1 << bit)) == 0) continue;
       if (bit == 6) {
-        // Inner block: cadence/step length/ground contact and gait metrics.
+        // Inner block: the full running-dynamics tuple (23 fields).
         var innerOff = off;
         final innerEnd = innerLength > 0 ? off + innerLength : off;
         for (var ib = 0; ib < _innerFieldBytes.length; ib++) {
           if ((innerBitmap & (1 << ib)) == 0) continue;
           final w = _innerFieldBytes[ib];
           if (innerOff + w > data.length || innerOff + w > innerEnd) break;
-          if (ib == 0) cadence = dv.getUint16(innerOff, Endian.big);
+          int readU8() => dv.getUint8(innerOff);
+          int readU16() => dv.getUint16(innerOff, Endian.big);
+          switch (ib) {
+            case 0: iCadence = readU16(); break;
+            case 1: iStepLen = readU16(); break;
+            case 2: iGct = readU16(); break;
+            case 3: iImpact = readU8(); break;
+            case 4: iSwing = readU16(); break;
+            case 5: iFore = readU8(); break;
+            case 6: iMid = readU8(); break;
+            case 7: iBack = readU8(); break;
+            case 8: iEversion = readU8(); break;
+            case 9: iHang = readU16(); break;
+            case 10: iImpactHang = readU16(); break;
+            case 11: iRideCad = readU8(); break;
+            case 12: iAp = (readU16() / 10).round(); break;
+            case 13: iVo = (readU16() / 10).round(); break;
+            case 14: iGtb = (readU16() / 100).round(); break;
+            case 15: iVr = (readU16() / 10).round(); break;
+            case 16: iCeiling = readU8(); break;
+            case 17: iTemp = readU8(); break;
+            case 18: iSpo2 = readU8(); break;
+            case 19: iCns = readU16(); break;
+          }
           innerOff += w;
         }
+        if (iCadence != null) cadence = iCadence;
         off += innerLength;
         continue;
       }
@@ -589,11 +741,29 @@ WorkoutSeries? parseWorkoutSeries(HuaweiTlv tlv) {
         case 0:
           hr = dv.getUint8(off);
           break;
+        case 1:
+          speedCmS = dv.getUint16(off, Endian.big);
+          break;
         case 2:
           stepRate = dv.getUint8(off);
           break;
+        case 3:
+          swolf = dv.getUint16(off, Endian.big);
+          break;
+        case 4:
+          strokeRate = dv.getUint16(off, Endian.big);
+          break;
+        case 5:
+          altitudeM = dv.getInt32(off, Endian.big);
+          break;
         case 7:
           calories = dv.getUint16(off, Endian.big);
+          break;
+        case 8:
+          frequency = dv.getUint16(off, Endian.big);
+          break;
+        case 9:
+          cyclingPower = dv.getUint16(off, Endian.big);
           break;
       }
       off += w;
@@ -607,6 +777,32 @@ WorkoutSeries? parseWorkoutSeries(HuaweiTlv tlv) {
           : null,
       stepRate: (stepRate != null && stepRate > 0) ? stepRate : null,
       calories: calories,
+      speedCmS: (speedCmS != null && speedCmS > 0) ? speedCmS : null,
+      altitudeM: altitudeM,
+      strokeRate: strokeRate,
+      swolf: swolf,
+      frequency: frequency,
+      cyclingPower: cyclingPower,
+      cadenceRaw: iCadence,
+      stepLengthMm: (iStepLen != null && iStepLen > 0) ? iStepLen : null,
+      groundContactMs: (iGct != null && iGct > 0) ? iGct : null,
+      impact: iImpact,
+      verticalOscillation: (iSwing != null && iSwing > 0) ? iSwing : null,
+      foreFootPct: iFore,
+      midFootPct: iMid,
+      backFootPct: iBack,
+      eversionDeg: iEversion,
+      hangTimeMs: iHang,
+      impactHangRate: iImpactHang,
+      rideCadence: iRideCad,
+      ap: iAp,
+      vo: iVo,
+      gtb: iGtb,
+      vr: iVr,
+      ceiling: iCeiling,
+      temperatureC: iTemp,
+      spo2Pct: iSpo2,
+      cns: iCns,
     ));
 
     // Trust the header record length over a partial bitmap walk.
@@ -657,14 +853,17 @@ List<TrackPoint> enrichTrackWithSeries(
       out.add(p);
       continue;
     }
-    out.add(TrackPoint(
-      timestampSec: p.timestampSec,
-      latitude: p.latitude,
-      longitude: p.longitude,
-      altitude: p.altitude,
-      speed: p.speed,
-      heartRate: best.heartRate ?? p.heartRate,
-      cadence: best.cadenceSpm ?? p.cadence,
+    out.add(p.copyWith(
+      heartRate: best.heartRate,
+      cadence: best.cadenceSpm,
+      strideLengthMm: best.stepLengthMm,
+      groundContactMs: best.groundContactMs,
+      verticalOscillation: best.verticalOscillation,
+      foreFootPct: best.foreFootPct,
+      midFootPct: best.midFootPct,
+      backFootPct: best.backFootPct,
+      impact: best.impact,
+      eversionDeg: best.eversionDeg,
     ));
   }
   return out;
