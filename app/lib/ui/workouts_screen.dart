@@ -13,6 +13,7 @@ import 'design/app_typography.dart';
 import 'design/blurred_sheet.dart';
 import 'design/zen_card.dart';
 import 'design/zen_charts.dart';
+import 'design/zen_multichart.dart';
 import 'design/zen_segmented_control.dart';
 import 'strava_web_upload_screen.dart';
 import 'widgets/band_status_pill.dart';
@@ -323,38 +324,35 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Single header row: Week | Month | Year + compact range selector
+                  // Granularity on its own row, then the From/To window, so the
+                  // segmented control never gets squeezed.
+                  ZenSegmentedControl<String>(
+                    segments: const [
+                      (value: 'week', label: 'Week'),
+                      (value: 'month', label: 'Month'),
+                      (value: 'year', label: 'Year'),
+                    ],
+                    selected: c.overviewGranularity,
+                    onChanged: (g) => c.setOverviewFilter(granularity: g),
+                  ),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
-                      Expanded(
-                        child: ZenSegmentedControl<String>(
-                          segments: const [
-                            (value: 'week', label: 'Week'),
-                            (value: 'month', label: 'Month'),
-                            (value: 'year', label: 'Year'),
-                          ],
-                          selected: c.overviewGranularity,
-                          onChanged: (g) => c.setOverviewFilter(granularity: g),
-                        ),
+                      _windowPicker(
+                        context,
+                        label: 'From',
+                        value: _effectiveWindow(c.overview!).$1,
+                        keys: _periodKeys(c.overview!, c.overviewGranularity),
+                        onPick: (v) => c.setOverviewFilter(from: v),
                       ),
-                      ...[
-                        const SizedBox(width: 10),
-                        _windowPicker(
-                          context,
-                          label: 'From',
-                          value: _effectiveWindow(c.overview!).$1,
-                          keys: _periodKeys(c.overview!, c.overviewGranularity),
-                          onPick: (v) => c.setOverviewFilter(from: v),
-                        ),
-                        const SizedBox(width: 6),
-                        _windowPicker(
-                          context,
-                          label: 'To',
-                          value: _effectiveWindow(c.overview!).$2,
-                          keys: _periodKeys(c.overview!, c.overviewGranularity),
-                          onPick: (v) => c.setOverviewFilter(to: v),
-                        ),
-                      ],
+                      const SizedBox(width: 8),
+                      _windowPicker(
+                        context,
+                        label: 'To',
+                        value: _effectiveWindow(c.overview!).$2,
+                        keys: _periodKeys(c.overview!, c.overviewGranularity),
+                        onPick: (v) => c.setOverviewFilter(to: v),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -503,6 +501,37 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                           (cell['level'] as num?)?.toInt() ?? 0,
                       ],
                     ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+
+          // ── Everything hua-node holds (band + Strava history in its index) ──
+          if (c.serverWorkouts.isNotEmpty && c.serverWorkouts.length >
+              c.workoutSummaries.length) ...[
+            ZenSectionHeader(
+              "Run archive",
+              subtitle:
+                  "${c.serverWorkouts.length} workouts from hua-node · band + Strava history",
+            ),
+            ZenCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  for (var i = 0;
+                      i < c.serverWorkouts.length && i < 60;
+                      i++) ...[
+                    if (i > 0)
+                      Divider(
+                        height: 1,
+                        thickness: 1,
+                        indent: 66,
+                        color: p.isDark
+                            ? const Color(0x0DFFFFFF)
+                            : p.cardBorder,
+                      ),
+                    _archiveRow(context, p, c.serverWorkouts[i]),
                   ],
                 ],
               ),
@@ -2385,6 +2414,137 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                 size: 15, color: p.textSecondary),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _archiveRow(
+      BuildContext context, AppPalette p, ServerWorkout w) {
+    final km = (w.distanceM / 1000).toStringAsFixed(2);
+    final srcLabel = switch (w.source) {
+      'band' => 'Band',
+      'strava' => 'Strava',
+      'both' => 'Band+Strava',
+      _ => 'Run',
+    };
+    return InkWell(
+      key: ValueKey(w.canonicalId),
+      onTap: () => _showServerWorkout(w),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: (w.source == 'band' ? p.accent : p.highlight)
+                    .withValues(alpha: p.isDark ? 0.18 : 0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                w.sportFamily == 'ride'
+                    ? Icons.directions_bike
+                    : w.sportFamily == 'walk'
+                        ? Icons.directions_walk
+                        : Icons.directions_run,
+                size: 18,
+                color: w.source == 'band' ? p.accent : p.highlight,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(w.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.rowTitle(p.textPrimary)),
+                  Text(
+                    '${w.date} · $km km',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.caption(p.textMuted, size: 11.5),
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              _dur(Duration(seconds: w.movingS)),
+              style: AppType.numeric(p.textPrimary, size: 13.5, weight: 680),
+            ),
+            const SizedBox(width: 6),
+            ZenBadge(
+              srcLabel,
+              color: w.source == 'band' ? p.accent : p.highlight,
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right_rounded, size: 18, color: p.textMuted),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Deep dive for any canonical workout, from data hua-node already holds.
+  Future<void> _showServerWorkout(ServerWorkout w) async {
+    final p = context.palette;
+    final sciFuture = c.fetchRunDeepDive(w.canonicalId);
+    await showBlurredSheet<void>(
+      context,
+      title: w.title,
+      builder: (ctx) => FutureBuilder<RunDeepDive?>(
+        future: sciFuture,
+        builder: (ctx, snap) {
+          final sci = snap.data;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${w.date} · ${(w.distanceM / 1000).toStringAsFixed(2)} km · '
+                '${w.source == 'band' ? 'Band' : w.source == 'both' ? 'Band+Strava' : 'Strava history'}',
+                style: AppType.caption(p.textMuted, size: 12),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(child: ZenStat('${(w.distanceM / 1000).toStringAsFixed(2)} km', 'distance')),
+                  Expanded(child: ZenStat(_dur(Duration(seconds: w.movingS)), 'moving')),
+                  Expanded(
+                    child: ZenStat(
+                      sci?.avgGapSecPerKm != null
+                          ? _fmtPaceSec(sci!.avgGapSecPerKm)
+                          : '—',
+                      'GAP',
+                    ),
+                  ),
+                  Expanded(
+                    child: ZenStat(
+                      sci?.avgHrBpm != null
+                          ? '${sci!.avgHrBpm!.round()} bpm'
+                          : (w.avgHrBpm != null ? '${w.avgHrBpm!.round()} bpm' : '—'),
+                      'avg HR',
+                    ),
+                  ),
+                ],
+              ),
+              if (sci != null && sci.trackPoints.length >= 2) ...[
+                const SizedBox(height: 14),
+                ZenRouteMapReplay(trackPoints: sci.trackPoints),
+              ],
+              if (sci != null && sci.scrubPoints.length >= 2) ...[
+                const SizedBox(height: 14),
+                ZenRunMultiChart(points: sci.scrubPoints),
+              ],
+              if (snap.connectionState == ConnectionState.waiting) ...[
+                const SizedBox(height: 14),
+                const LinearProgressIndicator(minHeight: 2),
+              ],
+            ],
+          );
+        },
       ),
     );
   }

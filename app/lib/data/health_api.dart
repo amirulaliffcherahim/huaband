@@ -518,6 +518,26 @@ class HealthApi {
     return HeatPacesSnapshot.fromJson(m);
   }
 
+  /// Every workout hua-node holds (band + synced Strava history), newest first.
+  Future<List<ServerWorkout>> workoutList(
+    String device, {
+    int limit = 200,
+    String sport = 'all',
+  }) async {
+    final m = await _request(
+        'GET',
+        _uri('/api/workouts/list', {
+          'device': device,
+          'limit': '$limit',
+          'sport': sport,
+        }));
+    final list = (m?['workouts'] as List?) ?? const [];
+    return [
+      for (final raw in list)
+        if (raw is Map) ServerWorkout.fromJson(raw.cast<String, dynamic>()),
+    ];
+  }
+
   Future<RunDeepDive?> runAnalytics(String id, {String device = 'default'}) async {
     final clean = id.replaceFirst('strava:', '');
     final m = await _request(
@@ -1638,6 +1658,56 @@ class RecordEffort {
         avgHrBpm: (m['avg_hr_bpm'] as num?)?.toDouble(),
         runDistanceKm: (m['run_distance_km'] as num?)?.toDouble(),
         insideLongerRun: m['inside_longer_run'] == true,
+      );
+}
+
+/// One workout as hua-node knows it (band, Strava history already synced in,
+/// or both merged into one canonical entry). No live Strava API call.
+class ServerWorkout {
+  final String canonicalId;
+  final String source; // band | strava | both | unknown
+  final String sportFamily;
+  final String title;
+  final String date;
+  final int distanceM;
+  final int movingS;
+  final double elevGainM;
+  final double? avgHrBpm;
+  final double? maxHrBpm;
+  final String? gearId;
+  final int? bandNumber;
+  final bool hasGps;
+
+  const ServerWorkout({
+    required this.canonicalId,
+    required this.source,
+    required this.sportFamily,
+    required this.title,
+    required this.date,
+    required this.distanceM,
+    required this.movingS,
+    this.elevGainM = 0,
+    this.avgHrBpm,
+    this.maxHrBpm,
+    this.gearId,
+    this.bandNumber,
+    this.hasGps = false,
+  });
+
+  factory ServerWorkout.fromJson(Map<String, dynamic> m) => ServerWorkout(
+        canonicalId: m['canonical_id']?.toString() ?? '',
+        source: m['source']?.toString() ?? 'unknown',
+        sportFamily: m['sport_family']?.toString() ?? 'other',
+        title: m['title']?.toString() ?? 'Workout',
+        date: m['date']?.toString() ?? '',
+        distanceM: (m['distance_m'] as num?)?.toInt() ?? 0,
+        movingS: (m['moving_s'] as num?)?.toInt() ?? 0,
+        elevGainM: (m['elev_gain_m'] as num?)?.toDouble() ?? 0,
+        avgHrBpm: (m['avg_hr_bpm'] as num?)?.toDouble(),
+        maxHrBpm: (m['max_hr_bpm'] as num?)?.toDouble(),
+        gearId: m['gear_id']?.toString(),
+        bandNumber: (m['band_number'] as num?)?.toInt(),
+        hasGps: m['has_gps'] == true,
       );
 }
 

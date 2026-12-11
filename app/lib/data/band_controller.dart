@@ -177,6 +177,9 @@ class BandController extends ChangeNotifier {
   /// not reappear on the next sync. Nothing is removed from the band.
   Set<int> hiddenWorkouts = {};
   List<WorkoutSummary> workoutSummaries = [];
+
+  /// Everything hua-node holds (band + Strava history already in its index).
+  List<ServerWorkout> serverWorkouts = [];
   final Map<int, List<TrackPoint>> workoutTracks = {};
   List<Map<String, dynamic>> savedRunPlans = [];
   List<Map<String, dynamic>> savedRunSchedules = [];
@@ -624,6 +627,7 @@ class BandController extends ChangeNotifier {
       } catch (_) {}
     }
     final srvWorkouts = await a.workouts(pairedMac ?? '', limit: 50);
+    await loadServerWorkouts();
     if (srvWorkouts.isNotEmpty) {
       // The server may hold a GPS track the band fetch never delivered (2C
       // download failed, app killed mid-sync). Fill the gaps first so a run
@@ -2024,6 +2028,16 @@ class BandController extends ChangeNotifier {
     final a = api;
     if (a == null) return null;
     return a.stravaActivityDetail(id);
+  }
+
+  Future<void> loadServerWorkouts() async {
+    final a = api;
+    if (a == null) return;
+    final list = await a.workoutList(pairedMac ?? 'default', limit: 300);
+    if (list.isNotEmpty) {
+      serverWorkouts = list;
+      notifyListeners();
+    }
   }
 
   Future<RunDeepDive?> fetchRunDeepDive(String id) async {
