@@ -155,6 +155,14 @@ class HealthApi {
                   if (p.speed != null) 'spd': p.speed,
                   if (p.heartRate != null) 'hr': p.heartRate,
                   if (p.cadence != null) 'cadence': p.cadence,
+                  if (p.strideLengthMm != null) 'stride_mm': p.strideLengthMm,
+                  if (p.groundContactMs != null) 'gct_ms': p.groundContactMs,
+                  if (p.verticalOscillation != null) 'vert_osc': p.verticalOscillation,
+                  if (p.foreFootPct != null) 'fore_pct': p.foreFootPct,
+                  if (p.midFootPct != null) 'mid_pct': p.midFootPct,
+                  if (p.backFootPct != null) 'back_pct': p.backFootPct,
+                  if (p.impact != null) 'impact': p.impact,
+                  if (p.eversionDeg != null) 'eversion': p.eversionDeg,
                 }
             ],
           }
@@ -236,6 +244,14 @@ class HealthApi {
                     speed: (p['spd'] as num?)?.toDouble(),
                     heartRate: (p['hr'] as num?)?.toInt(),
                     cadence: (p['cadence'] as num?)?.toInt(),
+                    strideLengthMm: (p['stride_mm'] as num?)?.toInt(),
+                    groundContactMs: (p['gct_ms'] as num?)?.toInt(),
+                    verticalOscillation: (p['vert_osc'] as num?)?.toInt(),
+                    foreFootPct: (p['fore_pct'] as num?)?.toInt(),
+                    midFootPct: (p['mid_pct'] as num?)?.toInt(),
+                    backFootPct: (p['back_pct'] as num?)?.toInt(),
+                    impact: (p['impact'] as num?)?.toInt(),
+                    eversionDeg: (p['eversion'] as num?)?.toInt(),
                   ),
             ],
           ),
@@ -1210,6 +1226,10 @@ class RunDeepDive {
   final List<RunScrubPoint> scrubPoints;
   final List<RunGpsPoint> trackPoints;
   final Map<String, dynamic>? annotation;
+  /// Running dynamics from 17/0A (null when the band did not report them).
+  final RunningForm? form;
+  /// Oxygen/pace model outputs (Daniels 1979 + Friel EF).
+  final RunningEfficiency? efficiency;
 
   const RunDeepDive({
     required this.canonicalId,
@@ -1228,6 +1248,8 @@ class RunDeepDive {
     this.scrubPoints = const [],
     this.trackPoints = const [],
     this.annotation,
+    this.form,
+    this.efficiency,
   });
 
   factory RunDeepDive.fromJson(Map<String, dynamic> m) {
@@ -1263,8 +1285,132 @@ class RunDeepDive {
           if (row is List && row.length >= 4) RunGpsPoint.fromList(row),
       ],
       annotation: (m['annotation'] as Map?)?.cast<String, dynamic>(),
+      form: (a['form'] as Map?) == null
+          ? null
+          : RunningForm.fromJson((a['form'] as Map).cast<String, dynamic>()),
+      efficiency: (a['efficiency'] as Map?) == null
+          ? null
+          : RunningEfficiency.fromJson(
+              (a['efficiency'] as Map).cast<String, dynamic>()),
     );
   }
+}
+
+/// One averaged running-dynamics statistic with its literature reference range.
+class FormStat {
+  final int n;
+  final double avg;
+  final double min;
+  final double max;
+  final double? low;
+  final double? high;
+  final String? ref;
+
+  const FormStat({
+    required this.n,
+    required this.avg,
+    required this.min,
+    required this.max,
+    this.low,
+    this.high,
+    this.ref,
+  });
+
+  factory FormStat.fromJson(Map<String, dynamic> m) {
+    final r = (m['reference'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final typical = (r['typical'] as List?) ?? const [];
+    return FormStat(
+      n: (m['n'] as num?)?.toInt() ?? 0,
+      avg: (m['avg'] as num?)?.toDouble() ?? 0,
+      min: (m['min'] as num?)?.toDouble() ?? 0,
+      max: (m['max'] as num?)?.toDouble() ?? 0,
+      low: (r['low'] as num?)?.toDouble() ??
+          (typical.isNotEmpty ? (typical.first as num).toDouble() : null),
+      high: (r['high'] as num?)?.toDouble() ??
+          (typical.length > 1 ? (typical.last as num).toDouble() : null),
+      ref: r['ref']?.toString(),
+    );
+  }
+
+  /// True when the average sits inside the cited reference window.
+  bool? get inRange {
+    if (low == null || high == null) return null;
+    return avg >= low! && avg <= high!;
+  }
+}
+
+class RunningForm {
+  final int samples;
+  final FormStat? cadence;
+  final FormStat? groundContact;
+  final FormStat? verticalOscillation;
+  final FormStat? strideLength;
+  final double? forePct;
+  final double? midPct;
+  final double? backPct;
+  final String? provenance;
+
+  const RunningForm({
+    required this.samples,
+    this.cadence,
+    this.groundContact,
+    this.verticalOscillation,
+    this.strideLength,
+    this.forePct,
+    this.midPct,
+    this.backPct,
+    this.provenance,
+  });
+
+  factory RunningForm.fromJson(Map<String, dynamic> m) {
+    FormStat? stat(String key) {
+      final v = m[key];
+      return v is Map ? FormStat.fromJson(v.cast<String, dynamic>()) : null;
+    }
+
+    final fs = (m['foot_strike'] as Map?)?.cast<String, dynamic>();
+    return RunningForm(
+      samples: (m['samples'] as num?)?.toInt() ?? 0,
+      cadence: stat('cadence'),
+      groundContact: stat('ground_contact'),
+      verticalOscillation: stat('vertical_oscillation'),
+      strideLength: stat('stride_length'),
+      forePct: (fs?['fore_pct'] as num?)?.toDouble(),
+      midPct: (fs?['mid_pct'] as num?)?.toDouble(),
+      backPct: (fs?['back_pct'] as num?)?.toDouble(),
+      provenance: (m['provenance'] as Map?)?['ref']?.toString(),
+    );
+  }
+
+  bool get isEmpty =>
+      cadence == null &&
+      groundContact == null &&
+      verticalOscillation == null &&
+      strideLength == null;
+}
+
+class RunningEfficiency {
+  final double? vo2AtPace;
+  final double? pctVo2maxUsed;
+  final double? efficiencyFactor;
+  final double? cardiacDriftPct;
+
+  const RunningEfficiency({
+    this.vo2AtPace,
+    this.pctVo2maxUsed,
+    this.efficiencyFactor,
+    this.cardiacDriftPct,
+  });
+
+  factory RunningEfficiency.fromJson(Map<String, dynamic> m) => RunningEfficiency(
+        vo2AtPace: (m['vo2_at_pace_ml_kg_min'] as num?)?.toDouble(),
+        pctVo2maxUsed: (m['pct_vo2max_used'] as num?)?.toDouble(),
+        efficiencyFactor: (m['efficiency_factor'] as num?)?.toDouble(),
+        cardiacDriftPct: (m['cardiac_drift_pct'] as num?)?.toDouble(),
+      );
+
+  bool get isEmpty =>
+      vo2AtPace == null && pctVo2maxUsed == null && efficiencyFactor == null;
 }
 
 class RunGpsPoint {

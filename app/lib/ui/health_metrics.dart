@@ -138,6 +138,9 @@ String relativeTimestampLabel(int epochSec) {
   String? p5k,
   String? p10k,
   String? p21k,
+  String? p15k,
+  String? p42k,
+  double? vdot,
 }) unifiedRunningForm(BandController c) {
   final ph = c.healthAnalytics?.physiology ?? const <String, dynamic>{};
   final preds = c.healthAnalytics?.predictions ?? const <String, dynamic>{};
@@ -194,6 +197,8 @@ String relativeTimestampLabel(int epochSec) {
   final p21k = hasRunVdot
       ? (fmtSec(p21kSec) ?? (preds['tHalf'] as String?) ?? (preds['21k'] as String?))
       : ((preds['tHalf'] as String?) ?? (preds['21k'] as String?) ?? fmtSec(p21kSec));
+  final p15k = fmtSec(pmcPreds['15k']);
+  final p42k = fmtSec(pmcPreds['fm']);
 
   return (
     vo2: vo2,
@@ -206,6 +211,9 @@ String relativeTimestampLabel(int epochSec) {
     p5k: p5k,
     p10k: p10k,
     p21k: p21k,
+    p15k: p15k,
+    p42k: p42k,
+    vdot: pmc?.vdotCurrent,
   );
 }
 

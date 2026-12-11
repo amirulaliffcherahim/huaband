@@ -2182,6 +2182,14 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   ),
                 ],
               ),
+              if (sci?.form != null && !sci!.form!.isEmpty) ...[
+                const SizedBox(height: 14),
+                _formCard(ctx, sci.form!),
+              ],
+              if (sci?.efficiency != null && !sci!.efficiency!.isEmpty) ...[
+                const SizedBox(height: 14),
+                _efficiencyCard(ctx, sci.efficiency!),
+              ],
               const SizedBox(height: 10),
               Row(
                 children: [
@@ -2236,6 +2244,128 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
             },
           );
         },
+      ),
+    );
+  }
+
+  /// Running dynamics with the cited reference window (peer-reviewed ranges).
+  Widget _formCard(BuildContext ctx, RunningForm f) {
+    final p = ctx.palette;
+    final rows = <(String, FormStat?, String)>[
+      ('Cadence', f.cadence, 'spm'),
+      ('Stride', f.strideLength, 'm'),
+      ('Contact', f.groundContact, 'ms'),
+      ('Vert osc', f.verticalOscillation, 'mm'),
+    ];
+    return ZenCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('Running form', style: AppType.cardTitle(p.textPrimary)),
+              const Spacer(),
+              Text(f.provenance ?? 'Moore 2016',
+                  style: AppType.caption(p.textMuted, size: 10.5)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 18,
+            runSpacing: 12,
+            children: [
+              for (final (label, stat, unit) in rows)
+                if (stat != null)
+                  SizedBox(
+                    width: 78,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(label,
+                            style: AppType.caption(p.textMuted, size: 11)),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${stat.avg.toStringAsFixed(stat.avg < 10 ? 2 : 0)} $unit',
+                          style: AppType.numeric(p.textPrimary,
+                              size: 14, weight: 680),
+                        ),
+                        if (stat.inRange != null)
+                          Text(
+                            stat.inRange! ? 'in range' : 'outside range',
+                            style: AppType.caption(
+                              stat.inRange! ? p.good : p.chartWarn,
+                              size: 9.5,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+            ],
+          ),
+          if (f.forePct != null || f.midPct != null || f.backPct != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Landing  fore ${f.forePct?.round() ?? 0}% · '
+              'mid ${f.midPct?.round() ?? 0}% · '
+              'back ${f.backPct?.round() ?? 0}%',
+              style: AppType.caption(p.textMuted, size: 11),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Oxygen usage & efficiency (Daniels VO2 at pace, Friel efficiency factor).
+  Widget _efficiencyCard(BuildContext ctx, RunningEfficiency e) {
+    final p = ctx.palette;
+    return ZenCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Oxygen usage & efficiency',
+              style: AppType.cardTitle(p.textPrimary)),
+          const SizedBox(height: 4),
+          Text('Model estimates from pace and HR, not measured spirometry.',
+              style: AppType.caption(p.textMuted, size: 10.5)),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ZenStat(
+                  e.vo2AtPace != null
+                      ? e.vo2AtPace!.toStringAsFixed(1)
+                      : '—',
+                  'VO2 at pace',
+                ),
+              ),
+              Expanded(
+                child: ZenStat(
+                  e.pctVo2maxUsed != null
+                      ? '${e.pctVo2maxUsed!.toStringAsFixed(0)}%'
+                      : '—',
+                  '%VO2max used',
+                ),
+              ),
+              Expanded(
+                child: ZenStat(
+                  e.efficiencyFactor != null
+                      ? e.efficiencyFactor!.toStringAsFixed(1)
+                      : '—',
+                  'EF',
+                ),
+              ),
+              Expanded(
+                child: ZenStat(
+                  e.cardiacDriftPct != null
+                      ? '${e.cardiacDriftPct!.toStringAsFixed(1)}%'
+                      : '—',
+                  'drift',
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

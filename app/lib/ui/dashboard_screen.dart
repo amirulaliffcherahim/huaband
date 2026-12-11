@@ -1387,7 +1387,26 @@ class _PredictionsCard extends StatelessWidget {
             children: [
               Expanded(child: _tile(context, '5K', form.p5k ?? '—')),
               Expanded(child: _tile(context, '10K', form.p10k ?? '—')),
+              Expanded(child: _tile(context, '15K', form.p15k ?? '—')),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Daniels VDOT equivalents; Riegel 1.06-1.08 cross-check.',
+            style: AppType.caption(p.textMuted, size: 10.5),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
               Expanded(child: _tile(context, '21.1K', form.p21k ?? '—')),
+              Expanded(child: _tile(context, '42.2K', form.p42k ?? '—')),
+              Expanded(
+                child: _tile(
+                  context,
+                  'VDOT',
+                  form.vdot != null ? form.vdot!.toStringAsFixed(1) : '—',
+                ),
+              ),
             ],
           ),
         ],
