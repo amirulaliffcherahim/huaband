@@ -775,7 +775,7 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
           0,
           (s, d) =>
               s +
-              normalizeKcal((d['calories'] as num?)?.toInt() ?? 0),
+              ((d['calories'] as num?)?.toInt() ?? 0), // analytics.daily is already kcal
         );
         final totalKm = daily.fold<double>(
             0, (s, d) => s + (((d['distance'] as num?)?.toDouble() ?? 0) / 1000));
