@@ -409,18 +409,66 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                       style: AppType.label(p.textMuted, size: 11.5),
                     ),
                     const SizedBox(height: 6),
-                    ZenScrollableBarChart(
-                      bars: [
-                        for (final b in _barsInWindow(c.overview!))
-                          (
-                            label: (b['label'] ?? b['week_start'] ?? '').toString(),
-                            value: ((b['distance_m'] as num?)?.toDouble() ?? 0) / 1000,
+                    // Week-over-week: up (teal) when the week beat the one
+                    // before it, down (coral) when it fell short - the point
+                    // of dropping the cumulative curve.
+                    () {
+                      final bars = _barsInWindow(c.overview!);
+                      final vals = [
+                        for (final b in bars)
+                          ((b['distance_m'] as num?)?.toDouble() ?? 0) / 1000,
+                      ];
+                      final colors = <Color>[];
+                      for (var i = 0; i < vals.length; i++) {
+                        if (i == 0) {
+                          colors.add(p.accent);
+                          continue;
+                        }
+                        colors.add(vals[i] >= vals[i - 1]
+                            ? p.chartGood
+                            : p.chartHr);
+                      }
+                      final up = [
+                        for (var i = 1; i < vals.length; i++)
+                          if (vals[i] >= vals[i - 1]) i,
+                      ].length;
+                      final down = vals.length - 1 - up;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                '$up up · $down down',
+                                style: AppType.caption(p.textMuted, size: 11),
+                              ),
+                              const Spacer(),
+                              Text(
+                                'green = above previous week',
+                                style: AppType.caption(p.textMuted, size: 10),
+                              ),
+                            ],
                           ),
-                      ],
-                      color: p.accent,
-                      unit: 'km',
-                      height: 185,
-                    ),
+                          const SizedBox(height: 6),
+                          ZenBarChart(
+                            bars: [
+                              for (var i = 0; i < bars.length; i++)
+                                (
+                                  label: (bars[i]['label'] ??
+                                          bars[i]['week_start'] ??
+                                          '')
+                                      .toString(),
+                                  value: (vals[i] * 10).round(),
+                                ),
+                            ],
+                            colors: colors,
+                            height: 185,
+                            barSlotWidth: 40,
+                            format: (v) => (v / 10).toStringAsFixed(1),
+                          ),
+                        ],
+                      );
+                    }(),
                   ],
                   if (c.overview!.elevActualM > 0) ...[
                     const SizedBox(height: 12),
@@ -438,21 +486,6 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                           '≈ ${c.overview!.elevEquivalentM} m heat-equivalent',
                           style: AppType.label(p.highlight, size: 12),
                         ),
-                      ],
-                    ),
-                  ],
-                  if (c.overview!.cumulative != null) ...[
-                    const SizedBox(height: 14),
-                    ZenCumulativeChart(
-                      curve: c.overview!.cumulative!,
-                      weeklyTotals: [
-                        for (final b in _barsInWindow(c.overview!))
-                          (
-                            label:
-                                (b['label'] ?? b['week_start'] ?? '').toString(),
-                            value: ((b['distance_m'] as num?)?.toDouble() ?? 0) /
-                                1000,
-                          ),
                       ],
                     ),
                   ],
