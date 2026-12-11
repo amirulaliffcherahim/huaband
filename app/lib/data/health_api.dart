@@ -1184,6 +1184,13 @@ class RunScrubPoint {
   final double? hrBpm;
   final double? altM;
   final int? cadenceSpm;
+  /// Running dynamics from 17/0A (null when the band did not report them).
+  final int? strideMm;
+  final int? gctMs;
+  final int? vertOscMm;
+  final int? forePct;
+  final int? midPct;
+  final int? backPct;
   final bool hrSuspect;
 
   const RunScrubPoint({
@@ -1194,6 +1201,12 @@ class RunScrubPoint {
     this.hrBpm,
     this.altM,
     this.cadenceSpm,
+    this.strideMm,
+    this.gctMs,
+    this.vertOscMm,
+    this.forePct,
+    this.midPct,
+    this.backPct,
     this.hrSuspect = false,
   });
 
@@ -1205,6 +1218,12 @@ class RunScrubPoint {
         hrBpm: (m['hr_bpm'] as num?)?.toDouble(),
         altM: (m['alt_m'] as num?)?.toDouble(),
         cadenceSpm: (m['cadence_spm'] as num?)?.toInt(),
+        strideMm: (m['stride_mm'] as num?)?.toInt(),
+        gctMs: (m['gct_ms'] as num?)?.toInt(),
+        vertOscMm: (m['vert_osc_mm'] as num?)?.toInt(),
+        forePct: (m['fore_pct'] as num?)?.toInt(),
+        midPct: (m['mid_pct'] as num?)?.toInt(),
+        backPct: (m['back_pct'] as num?)?.toInt(),
         hrSuspect: m['hr_suspect'] == true,
       );
 }
@@ -1216,6 +1235,9 @@ class RunDeepDive {
   final double? elevGainM;
   final double? trimp;
   final double? avgHrBpm;
+  /// Distance of the run this effort was found inside.
+  final double? runDistanceKm;
+  final bool insideLongerRun;
   final double? maxHrBpm;
   final double? efGap;
   final double? decouplingPct;
@@ -1238,6 +1260,8 @@ class RunDeepDive {
     this.elevGainM,
     this.trimp,
     this.avgHrBpm,
+    this.runDistanceKm,
+    this.insideLongerRun = false,
     this.maxHrBpm,
     this.efGap,
     this.decouplingPct,
@@ -1582,6 +1606,9 @@ class RecordEffort {
   final double paceSecPerKm;
   final double speedKmh;
   final double? avgHrBpm;
+  /// Distance of the run this effort was found inside.
+  final double? runDistanceKm;
+  final bool insideLongerRun;
 
   const RecordEffort({
     required this.rank,
@@ -1594,6 +1621,8 @@ class RecordEffort {
     required this.paceSecPerKm,
     required this.speedKmh,
     this.avgHrBpm,
+    this.runDistanceKm,
+    this.insideLongerRun = false,
   });
 
   factory RecordEffort.fromJson(Map<String, dynamic> m) => RecordEffort(
@@ -1607,6 +1636,8 @@ class RecordEffort {
         paceSecPerKm: (m['pace_sec_per_km'] as num?)?.toDouble() ?? 0,
         speedKmh: (m['speed_kmh'] as num?)?.toDouble() ?? 0,
         avgHrBpm: (m['avg_hr_bpm'] as num?)?.toDouble(),
+        runDistanceKm: (m['run_distance_km'] as num?)?.toDouble(),
+        insideLongerRun: m['inside_longer_run'] == true,
       );
 }
 

@@ -123,7 +123,6 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
     final totalCount = c.workoutSummaries.length + c.stravaActivities.length;
     final totalDistM = bandDistM + stravaDistM;
     final totalDur = bandDur + stravaDur;
-    final st = c.stravaStats;
 
     return RefreshIndicator(
       color: p.accent,
@@ -338,39 +337,22 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                           onChanged: (g) => c.setOverviewFilter(granularity: g),
                         ),
                       ),
-                      if (c.overviewGranularity != 'year') ...[
+                      ...[
                         const SizedBox(width: 10),
-                        PopupMenuButton<String>(
-                          initialValue: c.overviewRange,
-                          onSelected: (r) => c.setOverviewFilter(range: r),
-                          itemBuilder: (_) => [
-                            for (final r in const ['3M', '6M', 'YTD', '1Y', 'ALL'])
-                              PopupMenuItem<String>(
-                                value: r,
-                                child: Text(r),
-                              ),
-                          ],
-                          child: Container(
-                            height: 38,
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            decoration: BoxDecoration(
-                              color: p.fill,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  c.overviewRange,
-                                  style: AppType.numeric(p.textPrimary,
-                                      size: 12.5, weight: 700),
-                                ),
-                                const SizedBox(width: 2),
-                                Icon(Icons.keyboard_arrow_down_rounded,
-                                    size: 16, color: p.textSecondary),
-                              ],
-                            ),
-                          ),
+                        _windowPicker(
+                          context,
+                          label: 'From',
+                          value: _effectiveWindow(c.overview!).$1,
+                          keys: _periodKeys(c.overview!, c.overviewGranularity),
+                          onPick: (v) => c.setOverviewFilter(from: v),
+                        ),
+                        const SizedBox(width: 6),
+                        _windowPicker(
+                          context,
+                          label: 'To',
+                          value: _effectiveWindow(c.overview!).$2,
+                          keys: _periodKeys(c.overview!, c.overviewGranularity),
+                          onPick: (v) => c.setOverviewFilter(to: v),
                         ),
                       ],
                     ],
@@ -429,7 +411,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                     const SizedBox(height: 6),
                     ZenScrollableBarChart(
                       bars: [
-                        for (final b in c.overview!.weeklyBars)
+                        for (final b in _barsInWindow(c.overview!))
                           (
                             label: (b['label'] ?? b['week_start'] ?? '').toString(),
                             value: ((b['distance_m'] as num?)?.toDouble() ?? 0) / 1000,
@@ -464,7 +446,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                     ZenCumulativeChart(
                       curve: c.overview!.cumulative!,
                       weeklyTotals: [
-                        for (final b in c.overview!.weeklyBars)
+                        for (final b in _barsInWindow(c.overview!))
                           (
                             label:
                                 (b['label'] ?? b['week_start'] ?? '').toString(),
@@ -572,7 +554,8 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                                     ),
                                     Text(
                                       '${r.date} · ${_fmtPaceSec(r.paceSecPerKm)} · '
-                                      '${r.speedKmh.toStringAsFixed(1)} km/h',
+                                      '${r.speedKmh.toStringAsFixed(1)} km/h'
+                                      '${r.insideLongerRun && r.runDistanceKm != null ? ' · in ${r.runDistanceKm!.toStringAsFixed(1)} km run' : ''}',
                                       style: AppType.caption(p.textMuted,
                                           size: 11),
                                     ),
@@ -740,90 +723,6 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
           ],
 
           // ── Strava History, PRs & Gear ─────────────────────────────────
-          if (st != null && (st.allRunCount > 0 || st.gear.isNotEmpty)) ...[
-            ZenSectionHeader(
-              'Strava history',
-              subtitle: st.athlete != null
-                  ? '${st.athlete!.name} · ${st.totalActivities} activities'
-                  : '${st.totalActivities} activities',
-              trailing: ZenBadge(
-                'Archive: ${st.allRunCount} runs',
-                color: p.textMuted,
-              ),
-            ),
-            ZenCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      ZenStat('${st.allRunCount}', 'all runs'),
-                      const SizedBox(width: 18),
-                      ZenStat(
-                          (st.allRunDistM / 1000).toStringAsFixed(0), 'all km'),
-                      const SizedBox(width: 18),
-                      ZenStat(
-                          (st.ytdRunDistM / 1000).toStringAsFixed(0), 'YTD km'),
-                      const Spacer(),
-                      ZenStat(
-                          (st.recentRunDistM / 1000).toStringAsFixed(1), '4w km'),
-                    ],
-                  ),
-                  if (st.bestEffortsPr.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    Text('Personal records',
-                        style: AppType.label(p.textMuted, size: 11.5)),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        for (final pr in st.bestEffortsPr
-                            .where((e) => const {
-                                  '400m',
-                                  '1K',
-                                  '1 mile',
-                                  '5K',
-                                  '10K',
-                                  'Half-Marathon'
-                                }.contains(e.name))
-                            .take(6))
-                          ZenBadge(
-                            '${pr.name} · ${_dur(Duration(seconds: pr.elapsedSec))}',
-                            color: p.accent,
-                          ),
-                      ],
-                    ),
-                  ],
-                  if (st.gear.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    Text('Gear', style: AppType.label(p.textMuted, size: 11.5)),
-                    const SizedBox(height: 6),
-                    for (final g in st.gear)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 3),
-                        child: Row(
-                          children: [
-                            Icon(Icons.directions_run_rounded,
-                                size: 15, color: p.textSecondary),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(g.name,
-                                  style: AppType.body(p.textPrimary, size: 13)),
-                            ),
-                            Text(
-                              '${(g.distanceM / 1000).toStringAsFixed(1)} km',
-                              style: AppType.numeric(p.textSecondary,
-                                  size: 12.5, weight: 650),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ],
-              ),
-            ),
-          ],
 
           // ── Run plans ──────────────────────────────────────────────────
           ZenSectionHeader(
@@ -1008,12 +907,12 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               ),
             ),
 
-          ..._buildMonthGroupedStrava(context, p, c.stravaActivities.take(50).toList()),
         ],
       ),
     );
   }
 
+  // ignore: unused_element
   IconData _stravaIcon(String sport) {
     final s = sport.toLowerCase();
     if (s.contains('run')) return Icons.directions_run;
@@ -1045,6 +944,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
     return "${s ~/ 60}'${(s % 60).toString().padLeft(2, '0')}\"/km";
   }
 
+  // ignore: unused_element
   List<Widget> _buildMonthGroupedStrava(
     BuildContext context,
     AppPalette p,
@@ -1109,6 +1009,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
     return widgets;
   }
 
+  // ignore: unused_element
   Widget _buildStravaRow(AppPalette p, StravaActivity a) {
     final isWalk = a.sportType.toLowerCase().contains('walk');
     final km = a.distanceM / 1000.0;
@@ -2370,6 +2271,87 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  /// Period keys available in the current overview (newest first).
+  List<String> _periodKeys(OverviewSnapshot ov, String granularity) {
+    final keys = <String>{};
+    for (final b in ov.weeklyBars) {
+      final start = (b['week_start'] ?? b['start'] ?? '').toString();
+      if (start.isEmpty) continue;
+      keys.add(granularity == 'year'
+          ? start.substring(0, 4)
+          : granularity == 'month'
+              ? start.substring(0, 7)
+              : start);
+    }
+    final list = keys.toList()..sort((a, b) => b.compareTo(a));
+    return list;
+  }
+
+  /// Effective (from, to) for the chart: the picked window, else the newest 8.
+  (String, String) _effectiveWindow(OverviewSnapshot ov) {
+    final keys = _periodKeys(ov, c.overviewGranularity);
+    if (keys.isEmpty) return ('', '');
+    final to = keys.contains(c.overviewTo) ? c.overviewTo : keys.first;
+    final from = keys.contains(c.overviewFrom)
+        ? c.overviewFrom
+        : keys[(keys.length - 1).clamp(0, 7)];
+    return (from, to);
+  }
+
+  List<Map<String, dynamic>> _barsInWindow(OverviewSnapshot ov) {
+    final (from, to) = _effectiveWindow(ov);
+    if (from.isEmpty) return ov.weeklyBars;
+    final g = c.overviewGranularity;
+    bool inWin(Map<String, dynamic> b) {
+      final start = (b['week_start'] ?? b['start'] ?? '').toString();
+      if (start.isEmpty) return false;
+      final key = g == 'year'
+          ? start.substring(0, 4)
+          : g == 'month'
+              ? start.substring(0, 7)
+              : start;
+      return key.compareTo(from) >= 0 && key.compareTo(to) <= 0;
+    }
+
+    return [for (final b in ov.weeklyBars) if (inWin(b)) b];
+  }
+
+  Widget _windowPicker(
+    BuildContext context, {
+    required String label,
+    required String value,
+    required List<String> keys,
+    required ValueChanged<String> onPick,
+  }) {
+    final p = context.palette;
+    return PopupMenuButton<String>(
+      initialValue: keys.contains(value) ? value : null,
+      onSelected: onPick,
+      itemBuilder: (_) => [
+        for (final k in keys)
+          PopupMenuItem<String>(value: k, child: Text(k)),
+      ],
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: p.fill,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(width: 4),
+            Text(value,
+                style: AppType.numeric(p.textPrimary, size: 12, weight: 700)),
+            Icon(Icons.keyboard_arrow_down_rounded,
+                size: 15, color: p.textSecondary),
+          ],
+        ),
       ),
     );
   }

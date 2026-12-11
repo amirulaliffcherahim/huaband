@@ -212,6 +212,10 @@ class BandController extends ChangeNotifier {
   RiskSnapshot? riskSnapshot;
   String overviewGranularity = 'week';
   String overviewRange = '6M';
+  /// Explicit chart window (period keys: week = Monday YYYY-MM-DD,
+  /// month = YYYY-MM, year = YYYY). Empty = follow the preset [overviewRange].
+  String overviewFrom = '';
+  String overviewTo = '';
 
   // F3 - phone-assisted GPS
   Timer? _gpsTimer;
@@ -2158,9 +2162,16 @@ class BandController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setOverviewFilter({String? granularity, String? range}) async {
+  Future<void> setOverviewFilter({
+    String? granularity,
+    String? range,
+    String? from,
+    String? to,
+  }) async {
     if (granularity != null) overviewGranularity = granularity;
     if (range != null) overviewRange = range;
+    if (from != null) overviewFrom = from;
+    if (to != null) overviewTo = to;
     notifyListeners();
     final a = api;
     if (a == null) return;
