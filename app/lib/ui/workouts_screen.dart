@@ -14,6 +14,7 @@ import 'design/blurred_sheet.dart';
 import 'design/zen_card.dart';
 import 'design/zen_charts.dart';
 import 'design/zen_multichart.dart';
+import 'run_detail_screen.dart';
 import 'design/zen_segmented_control.dart';
 import 'strava_web_upload_screen.dart';
 import 'widgets/band_status_pill.dart';
@@ -883,7 +884,17 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                 ),
                 child: ZenCard(
                   padding: EdgeInsets.zero,
-                  onTap: () => _showDetail(w),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => RunDetailScreen(
+                          controller: c,
+                          canonicalId: 'band_${w.startTime}',
+                          title: w.typeName,
+                          subtitle: '${_dateLabel(w.startTime)} · ${_km(w.distance)}',
+                          bandNumber: w.number,
+                          distanceM: w.distance?.toDouble(),
+                          movingS: w.durationValue.inSeconds,
+                        ),
+                      )),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                     child: Row(
@@ -1944,6 +1955,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
     return result ?? false;
   }
 
+  // ignore: unused_element
   void _showDetail(WorkoutSummary w) {
     // Band workouts resolve to band_<startTime> on the server. Reusing the same
     // deep dive the Strava rows render is what gives a band-synced run its map,
@@ -2429,7 +2441,17 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
     };
     return InkWell(
       key: ValueKey(w.canonicalId),
-      onTap: () => _showServerWorkout(w),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => RunDetailScreen(
+              controller: c,
+              canonicalId: w.canonicalId,
+              title: w.title,
+              subtitle: '${w.date} · ${(w.distanceM / 1000).toStringAsFixed(2)} km',
+              bandNumber: w.bandNumber,
+              distanceM: w.distanceM.toDouble(),
+              movingS: w.movingS,
+            ),
+          )),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
         child: Row(
@@ -2488,6 +2510,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
   }
 
   /// Deep dive for any canonical workout, from data hua-node already holds.
+  // ignore: unused_element
   Future<void> _showServerWorkout(ServerWorkout w) async {
     final p = context.palette;
     final sciFuture = c.fetchRunDeepDive(w.canonicalId);
