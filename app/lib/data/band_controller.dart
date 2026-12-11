@@ -2441,16 +2441,29 @@ class BandController extends ChangeNotifier {
   /// `parseHuaweiGps` always returned null.
   Future<List<TrackPoint>> fetchWorkoutTrack(WorkoutRef ref) async {
     final cached = workoutTracks[ref.number];
-    if (cached != null && cached.isNotEmpty) return cached;
+    final cachedHasDynamics = cached != null &&
+        cached.any((p) =>
+            p.cadence != null ||
+            p.strideLengthMm != null ||
+            p.verticalOscillation != null ||
+            p.groundContactMs != null);
+    if (cached != null && cached.isNotEmpty && cachedHasDynamics) return cached;
     final d = _dispatcher;
     if (d == null) return const [];
 
-    List<TrackPoint> pts = const [];
+    // Start from the cached track when we already have one (it may come from
+    // hua-node and lack gait), otherwise download the 2C blob first.
+    List<TrackPoint> pts = cached != null ? List<TrackPoint>.of(cached) : const <TrackPoint>[];
     try {
-      final gpsBytes = await FileDownloadClient(d, log: logger.logInfo).download(
-        fileName: '${ref.number}_gps.bin',
-        fileType: FileType2C.gps,
-      );
+      if (pts.isNotEmpty) {
+        // Nothing to download; the series pass below enriches the cached track.
+      }
+      final gpsBytes = pts.isNotEmpty
+          ? null
+          : await FileDownloadClient(d, log: logger.logInfo).download(
+              fileName: '${ref.number}_gps.bin',
+              fileType: FileType2C.gps,
+            );
       if (gpsBytes != null && gpsBytes.length > 0x20) {
         pts = parseHuaweiGps(gpsBytes);
         if (pts.isNotEmpty) {
@@ -2465,8 +2478,15 @@ class BandController extends ChangeNotifier {
     final series = await _fetchWorkoutSeries(d, ref);
     if (series.isNotEmpty) {
       final withHr = series.where((s) => s.heartRate != null).length;
+      final withCad = series.where((s) => s.cadenceSpm != null).length;
+      final withStride = series.where((s) => s.stepLengthMm != null).length;
+      final withGct = series.where((s) => s.groundContactMs != null).length;
+      final withOsc = series.where((s) => s.verticalOscillation != null).length;
+      final withFoot = series.where((s) => s.foreFootPct != null).length;
       logger.logInfo('Sample stream for workout ${ref.number}: '
-          '${series.length} records, $withHr with HR');
+          '${series.length} records · HR $withHr · cadence $withCad · '
+          'stride $withStride · contact $withGct · vosc $withOsc · '
+          'landing $withFoot');
       if (pts.isNotEmpty) {
         pts = enrichTrackWithSeries(pts, series,
             intervalSec: series.length > 1

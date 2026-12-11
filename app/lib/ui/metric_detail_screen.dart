@@ -5,6 +5,7 @@ import 'package:huawei_protocol/huawei_protocol.dart';
 
 import '../data/app_clock.dart';
 import '../data/band_controller.dart';
+import '../data/health_api.dart';
 import 'design/app_colors.dart';
 import 'design/app_theme.dart';
 import 'design/app_typography.dart';
@@ -37,8 +38,43 @@ class MetricDetailScreen extends StatefulWidget {
 class _MetricDetailScreenState extends State<MetricDetailScreen> {
   _MetricPeriod _period = _MetricPeriod.d7;
   int? _selectedNightIdx;
+  MetricSeries? _server;
+
+  String get _periodKey => switch (_period) {
+        _MetricPeriod.today => 'today',
+        _MetricPeriod.d7 => '7d',
+        _MetricPeriod.d30 => '30d',
+        _MetricPeriod.all => 'all',
+      };
+
+  /// All numbers on this screen come from hua-node: the server returns ready
+  /// buckets (min/avg/max/sum) and totals, the app only formats them.
+  Future<void> _loadServerSeries() async {
+    if (metric == HealthMetric.stress || metric == HealthMetric.hrv) return;
+    final m = switch (metric) {
+      HealthMetric.steps => 'steps',
+      HealthMetric.heartRate => 'hr',
+      HealthMetric.spo2 => 'spo2',
+      _ => 'steps',
+    };
+    final series = await controller.api?.metricSeries(
+      controller.pairedMac ?? 'default',
+      metric: m,
+      period: _periodKey,
+    );
+    if (!mounted) return;
+    setState(() {
+      _server = series;
+    });
+  }
 
   BandController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadServerSeries());
+  }
   HealthMetric get metric => widget.metric;
 
   String get _title {
@@ -266,7 +302,7 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
                     if (metric != HealthMetric.sleep) ...[
                       ZenSegmentedControl<_MetricPeriod>(
                         selected: _period,
-                        onChanged: (v) => setState(() => _period = v),
+                        onChanged: (v) { setState(() => _period = v); _loadServerSeries(); },
                         segments: const [
                           (value: _MetricPeriod.today, label: 'Today'),
                           (value: _MetricPeriod.d7, label: '7D'),
@@ -402,6 +438,15 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
         ],
       ),
     );
+  }
+
+  /// Server-provided step bars (daily sums), used instead of local binning.
+  List<({String label, int value})> get _serverStepBars {
+    final srv = _server;
+    if (srv == null || srv.buckets.isEmpty) return const [];
+    return [
+      for (final b in srv.buckets) (label: b.label, value: b.value),
+    ];
   }
 
   Widget _buildBinnedStepsTimeline(
@@ -852,9 +897,15 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
     }
 
     if (metric == HealthMetric.heartRate) {
-      final buckets = _period == _MetricPeriod.today
-          ? _hourlyRangeBuckets(samples, (s) => s.heartRate)
-          : _dailyRangeBuckets(daily, 'hrMin', 'hrAvg', 'hrMax');
+      final serverHr = _server;
+      final buckets = serverHr != null && serverHr.buckets.isNotEmpty
+          ? [
+              for (final b in serverHr.buckets)
+                (label: b.label, detail: b.detail, min: b.min, avg: b.avg, max: b.max),
+            ]
+          : _period == _MetricPeriod.today
+              ? _hourlyRangeBuckets(samples, (s) => s.heartRate)
+              : _dailyRangeBuckets(daily, 'hrMin', 'hrAvg', 'hrMax');
       return ZenCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -879,9 +930,15 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
     }
 
     if (metric == HealthMetric.spo2) {
-      final buckets = _period == _MetricPeriod.today
-          ? _hourlyRangeBuckets(samples, (s) => s.spo2)
-          : _dailyRangeBuckets(daily, 'spo2Min', 'spo2Avg', 'spo2Avg');
+      final serverSpo2 = _server;
+      final buckets = serverSpo2 != null && serverSpo2.buckets.isNotEmpty
+          ? [
+              for (final b in serverSpo2.buckets)
+                (label: b.label, detail: b.detail, min: b.min, avg: b.avg, max: b.max),
+            ]
+          : _period == _MetricPeriod.today
+              ? _hourlyRangeBuckets(samples, (s) => s.spo2)
+              : _dailyRangeBuckets(daily, 'spo2Min', 'spo2Avg', 'spo2Avg');
       return ZenCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -910,7 +967,10 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
     if (metric == HealthMetric.steps) {
       final byDay = {for (final d in daily) '${d['day']}': d};
       final calDays = _calendarDays(daily);
-      final bars = _period == _MetricPeriod.today
+      final serverBars = _serverStepBars;
+      final bars = serverBars.isNotEmpty
+          ? serverBars
+          : _period == _MetricPeriod.today
           ? _hourlyStepBars(samples)
           : [
               for (final ymd in calDays)

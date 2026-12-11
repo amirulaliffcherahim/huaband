@@ -1248,7 +1248,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               ],
               if (sci != null && sci.scrubPoints.length >= 2) ...[
                 const SizedBox(height: 14),
-                ZenRunScrubChart(points: sci.scrubPoints),
+                ZenRunMultiChart(points: sci.scrubPoints),
               ],
               if (sci != null) ...[
                 const SizedBox(height: 14),
@@ -2009,7 +2009,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               ],
               if (sci != null && sci.scrubPoints.length >= 2) ...[
                 const SizedBox(height: 16),
-                ZenRunScrubChart(points: sci.scrubPoints),
+                ZenRunMultiChart(points: sci.scrubPoints),
               ],
               if (sci != null) ...[
                 const SizedBox(height: 14),
@@ -2269,7 +2269,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   ),
             ],
           ),
-          if (f.forePct != null || f.midPct != null || f.backPct != null) ...[
+          if ((f.forePct ?? 0) + (f.midPct ?? 0) + (f.backPct ?? 0) > 0) ...[
             const SizedBox(height: 10),
             Text(
               'Landing  fore ${f.forePct?.round() ?? 0}% · '

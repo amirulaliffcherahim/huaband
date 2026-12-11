@@ -715,9 +715,10 @@ class _ZenChartState extends State<ZenChart> {
                   Flexible(
                     child: Text(
                       widget.referenceLabel != null
-                          ? '$low–$high · avg $avgV · ${widget.referenceLabel}'
-                          : '$low–$high · avg $avgV',
-                      maxLines: 1,
+                          ? '${widget.format?.call(low) ?? '$low'}–${widget.format?.call(high) ?? '$high'}'
+                              ' · avg ${widget.format?.call(avgV) ?? '$avgV'} · ${widget.referenceLabel}'
+                          : '${widget.format?.call(low) ?? '$low'}–${widget.format?.call(high) ?? '$high'}'
+                              ' · avg ${widget.format?.call(avgV) ?? '$avgV'}',
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.right,
                       style: AppType.numeric(p.textMuted, size: 10.5, weight: 560),

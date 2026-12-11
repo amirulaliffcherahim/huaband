@@ -72,8 +72,14 @@ class _ZenRunMultiChartState extends State<ZenRunMultiChart> {
       ];
 
   /// How many points of this series actually carry data.
-  int _count(List<RunScrubPoint> pts, _Series s) =>
-      pts.where((p) => s.value(p) != null).length;
+  /// A chip is only offered when the band actually measured the series: a
+  /// reported zero (stride 0, landing 0 %) means "not measured", not "zero".
+  int _count(List<RunScrubPoint> pts, _Series s) => pts.where((p) {
+        final v = s.value(p);
+        if (v == null) return false;
+        if (s.key == 'pace' || s.key == 'gap') return v > 0;
+        return v > 0;
+      }).length;
 
   String _fmt(double v, String unit) {
     if (unit == '/km') {
@@ -334,7 +340,7 @@ class _MultiPainter extends CustomPainter {
       var started = false;
       for (var i = 0; i < n; i++) {
         final v = s.value(points[i]);
-        if (v == null) {
+        if (v == null || (v <= 0 && s.key != 'pace' && s.key != 'gap')) {
           started = false;
           continue;
         }

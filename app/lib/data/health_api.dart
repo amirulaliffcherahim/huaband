@@ -7,7 +7,6 @@ import 'package:huawei_protocol/huawei_protocol.dart';
 /// Thin HTTP client for hua-node's health store.
 ///
 /// The band's data lives on the server; the app only holds the current session
-/// in memory and reads summaries back. No local database.
 class HealthApi {
   final String baseUrl;
   final String token;
@@ -538,6 +537,24 @@ class HealthApi {
     ];
   }
 
+/// numbers directly instead of aggregating samples itself.
+
+  Future<MetricSeries?> metricSeries(
+    String device, {
+    required String metric,
+    required String period,
+  }) async {
+    final m = await _request(
+        'GET',
+        _uri('/api/metrics/series', {
+          'device': device,
+          'metric': metric,
+          'period': period,
+        }));
+    if (m == null) return null;
+    return MetricSeries.fromJson(m);
+  }
+
   Future<RunDeepDive?> runAnalytics(String id, {String device = 'default'}) async {
     final clean = id.replaceFirst('strava:', '');
     final m = await _request(
@@ -658,6 +675,40 @@ class HealthApi {
     }
     return 0;
   }
+}
+
+/// Server-computed bucket series for one metric. The app renders these
+/// numbers directly instead of aggregating samples itself.
+class MetricSeries {
+  final String metric;
+  final String period;
+  final List<({String label, String detail, int min, int avg, int max, int value})> buckets;
+  final Map<String, dynamic> totals;
+
+  const MetricSeries({
+    required this.metric,
+    required this.period,
+    required this.buckets,
+    required this.totals,
+  });
+
+  factory MetricSeries.fromJson(Map<String, dynamic> m) => MetricSeries(
+        metric: m['metric']?.toString() ?? '',
+        period: m['period']?.toString() ?? '',
+        buckets: [
+          for (final raw in (m['buckets'] as List?) ?? const [])
+            if (raw is Map)
+              (
+                label: raw['label']?.toString() ?? '',
+                detail: raw['detail']?.toString() ?? '',
+                min: (raw['min'] as num?)?.toInt() ?? 0,
+                avg: (raw['avg'] as num?)?.toInt() ?? 0,
+                max: (raw['max'] as num?)?.toInt() ?? 0,
+                value: (raw['value'] as num?)?.toInt() ?? 0,
+              ),
+        ],
+        totals: ((m['totals'] as Map?) ?? const {}).cast<String, dynamic>(),
+      );
 }
 
 class ServerState {
