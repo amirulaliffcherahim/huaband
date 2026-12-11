@@ -22,7 +22,23 @@ class DiagnosticsScreen extends StatelessWidget {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 820),
-          child: LogScreen(controller: controller),
+          child: Column(
+            children: [
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.radar_rounded, size: 18),
+                    label: const Text('Dump workout protocol data'),
+                    onPressed: () => controller.dumpWorkoutData(),
+                  ),
+                ),
+              ),
+              Expanded(child: LogScreen(controller: controller)),
+            ],
+          ),
         ),
       ),
     );

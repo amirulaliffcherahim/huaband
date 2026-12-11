@@ -2003,6 +2003,96 @@ class BandController extends ChangeNotifier {
     if (fetched > 0) notifyListeners();
   }
 
+  /// One-shot forensic dump of everything the band exposes for workouts.
+  Future<void> dumpWorkoutData() async {
+    final d = _dispatcher;
+    if (d == null) {
+      logger.logInfo('DUMP: no transport');
+      return;
+    }
+    logger.logInfo('DUMP: ==== workout forensic dump ====');
+    for (final ref in workoutRefs.take(3)) {
+      logger.logInfo('DUMP: workout ${ref.number} dataCount=${ref.dataCount} '
+          'paceCount=${ref.paceCount} traj=${ref.trajectoriesData}');
+      try {
+        final sum = await d.sendAndWait(
+          WorkoutService.id,
+          WorkoutTotalsPacket.cmdId,
+          WorkoutTotalsPacket.encodeRequest(d.params, workoutNumber: ref.number),
+        );
+        final tlv = sum.tlv!;
+        logger.logInfo(
+            'DUMP: 17/08 tags=${tlv.entries.map((e) => e.tag.toRadixString(16)).join(",")}');
+        logger.logInfo('DUMP: 17/08 hex=${_hexBytes(tlv.serialize(), 400)}');
+      } catch (e) {
+        logger.logInfo('DUMP: 17/08 failed $e');
+      }
+      final pages = ref.dataCount > 0 ? ref.dataCount : 1;
+      for (var n = 1; n <= pages && n <= 3; n++) {
+        try {
+          final pkt = await d.sendAndWait(
+            WorkoutService.id,
+            WorkoutDataPacket.cmdId,
+            WorkoutDataPacket.encodeRequest(d.params,
+                workoutNumber: ref.number, dataNumber: n),
+          );
+          final page = parseWorkoutSeries(pkt.tlv!);
+          if (page == null) {
+            logger.logInfo('DUMP: 17/0A page $n unparsable');
+            continue;
+          }
+          final s = page.samples;
+          int nz(List<int?> v) => v.where((x) => x != null && x > 0).length;
+          logger.logInfo('DUMP: 17/0A page $n interval=${page.intervalSec}s '
+              'records=${s.length} bitmap=0x${page.bitmap.toRadixString(16)} '
+              'innerBitmap=0x${page.innerBitmap.toRadixString(16)}');
+          final speeds = [
+            for (final x in s)
+              if (x.speedCmS != null && x.speedCmS! > 0) x.speedCmS!
+          ];
+          logger.logInfo('DUMP:   hr ${nz([for (final x in s) x.heartRate])} · '
+              'speed ${speeds.length}'
+              '${speeds.isEmpty ? '' : ' (min ${speeds.reduce((a, b) => a < b ? a : b)} max ${speeds.reduce((a, b) => a > b ? a : b)})'}'
+              ' · stepRate ${nz([for (final x in s) x.stepRate])} · '
+              'alt ${nz([for (final x in s) x.altitudeM])}');
+
+          logger.logInfo(
+              'DUMP:   cadence ${nz([for (final x in s) x.cadenceSpm])} · '
+              'stride ${nz([for (final x in s) x.stepLengthMm])} · '
+              'gct ${nz([for (final x in s) x.groundContactMs])} · '
+              'vosc ${nz([for (final x in s) x.verticalOscillation])}');
+        } catch (e) {
+          logger.logInfo('DUMP: 17/0A page $n failed $e');
+        }
+      }
+      try {
+        final pdr = await FileDownloadClient(d, log: logger.logInfo).download(
+          fileName: '${ref.number}_pdr.bin',
+          fileType: FileType2C.pdr,
+          startEpochSec: 0,
+          endEpochSec: 0,
+        );
+        logger.logInfo('DUMP: 2C pdr bytes=${pdr?.length ?? 0}');
+        const chunk = 512;
+        final blob = pdr ?? Uint8List(0);
+        final total = blob.length < 8192 ? blob.length : 8192;
+        for (var o = 0; o < total; o += chunk) {
+          final end = (o + chunk) < total ? o + chunk : total;
+          logger.logInfo('DUMP: pdr[$o]=${_hexBytes(blob.sublist(o, end), chunk)}');
+        }
+      } catch (e) {
+        logger.logInfo('DUMP: pdr failed $e');
+      }
+    }
+    logger.logInfo('DUMP: ==== end ====');
+  }
+
+  static String _hexBytes(List<int> b, int max) {
+    final take = b.length > max ? b.sublist(0, max) : b;
+    return take.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+
   Future<bool> syncStrava() async {
     final a = api;
     if (a == null || stravaSyncing) return false;
@@ -2442,11 +2532,7 @@ class BandController extends ChangeNotifier {
   Future<List<TrackPoint>> fetchWorkoutTrack(WorkoutRef ref) async {
     final cached = workoutTracks[ref.number];
     final cachedHasDynamics = cached != null &&
-        cached.any((p) =>
-            p.cadence != null ||
-            p.strideLengthMm != null ||
-            p.verticalOscillation != null ||
-            p.groundContactMs != null);
+        cached.any((p) => p.cadence != null && p.strideLengthMm != null);
     if (cached != null && cached.isNotEmpty && cachedHasDynamics) return cached;
     final d = _dispatcher;
     if (d == null) return const [];

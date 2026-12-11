@@ -1,6 +1,6 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/services.dart';
 
 import '../../data/health_api.dart';
@@ -17,9 +17,10 @@ class _Series {
   const _Series(this.key, this.label, this.unit, this.color, this.value);
 }
 
-/// Combined run chart: every stream on one shared x-axis so correlations are
-/// visible, with a tap-to-toggle legend. Each series is normalised to its own
-/// min/max for display (the readout always prints real units).
+/// Combined run chart: every stream shares one x-axis so correlations stay
+/// visible, but each visible series gets its own auto-scaled lane with real
+/// y-axis values. Adding or hiding a series re-lays the lanes, so the scale
+/// always fits what is on screen.
 ///
 /// Pace and GAP are inverted so "faster" is always up.
 class ZenRunMultiChart extends StatefulWidget {
@@ -87,7 +88,7 @@ class _ZenRunMultiChartState extends State<ZenRunMultiChart> {
       return "${s ~/ 60}'${(s % 60).toString().padLeft(2, '0')}\"";
     }
     if (unit == 'bpm' || unit == 'spm' || unit == 'ms') return v.round().toString();
-    if (unit == 'm') return v.round().toString();
+    if (unit == 'm') return v >= 100 ? v.round().toString() : v.toStringAsFixed(2);
     if (unit == '%') return v.round().toString();
     return v.toStringAsFixed(1);
   }
@@ -123,29 +124,6 @@ class _ZenRunMultiChartState extends State<ZenRunMultiChart> {
       for (final s in all)
         if (_on.contains(s.key) && _count(pts, s) >= 2) s,
     ];
-
-    // Per-series normalisation (pace/GAP inverted so faster is up).
-    final ranges = <String, (double, double)>{};
-    for (final s in all) {
-      final vals = pts.map(s.value).whereType<double>().toList();
-      if (vals.length < 2) continue;
-      var lo = vals.reduce(math.min);
-      var hi = vals.reduce(math.max);
-      if (hi - lo < 1e-6) {
-        lo -= 1;
-        hi += 1;
-      }
-      ranges[s.key] = (lo, hi);
-    }
-    double norm(_Series s, double v) {
-      final r = ranges[s.key];
-      if (r == null) return 0.5;
-      final (lo, hi) = r;
-      final f = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
-      // Invert time-based series so faster pace sits higher.
-      final invert = s.key == 'pace' || s.key == 'gap' || s.key == 'gct';
-      return invert ? 1 - f : f;
-    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -212,10 +190,9 @@ class _ZenRunMultiChartState extends State<ZenRunMultiChart> {
                       painter: _MultiPainter(
                         points: pts,
                         series: visible,
-                        ranges: ranges,
-                        norm: norm,
                         gridColor: p.textMuted.withValues(alpha: 0.14),
                         cursor: _cursor,
+                        fmt: _fmt,
                       ),
                     ),
                   ),
@@ -231,6 +208,19 @@ class _ZenRunMultiChartState extends State<ZenRunMultiChart> {
             );
           },
         ),
+        if (pts.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('0 km',
+                    style: AppType.caption(p.textMuted, size: 9.5)),
+                Text('${(pts.last.distM / 1000).toStringAsFixed(2)} km',
+                    style: AppType.caption(p.textMuted, size: 9.5)),
+              ],
+            ),
+          ),
       ],
     );
   }
@@ -303,48 +293,91 @@ class _LegendChip extends StatelessWidget {
 class _MultiPainter extends CustomPainter {
   final List<RunScrubPoint> points;
   final List<_Series> series;
-  final Map<String, (double, double)> ranges;
-  final double Function(_Series, double) norm;
   final Color gridColor;
   final ValueNotifier<int?> cursor;
+  final String Function(double, String) fmt;
 
   _MultiPainter({
     required this.points,
     required this.series,
-    required this.ranges,
-    required this.norm,
     required this.gridColor,
     required this.cursor,
+    required this.fmt,
   }) : super(repaint: cursor);
 
   @override
   void paint(Canvas canvas, Size size) {
     final n = points.length;
-    if (n < 2) return;
+    if (n < 2 || series.isEmpty) return;
+
     final w = size.width;
     final h = size.height;
-    const pad = 6.0;
+    const gutter = 40.0;
+    const right = 42.0;
+    final plotW = w - gutter - right;
+    if (plotW <= 10) return;
+    final laneH = h / series.length;
 
-    final gp = Paint()
-      ..color = gridColor
-      ..strokeWidth = 1;
-    for (final frac in const [0.25, 0.5, 0.75]) {
-      canvas.drawLine(Offset(0, h * frac), Offset(w, h * frac), gp);
-    }
+    double xOf(int i) => gutter + (i / (n - 1)) * plotW;
 
-    double xOf(int i) => (i / (n - 1)) * w;
-    double yOf(double frac) => pad + (1 - frac) * (h - pad * 2);
+    for (var li = 0; li < series.length; li++) {
+      final s = series[li];
+      final top = li * laneH;
+      const inner = 10.0;
 
-    for (final s in series) {
+      // Scale from the real values this lane carries, every build: a newly
+      // added stream or a removed one re-fits the lane immediately.
+      var lo = double.infinity;
+      var hi = -double.infinity;
+      for (final pt in points) {
+        final v = s.value(pt);
+        if (v == null) continue;
+        if ((s.key != 'pace' && s.key != 'gap') && v <= 0) continue;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      if (!lo.isFinite || !hi.isFinite) continue;
+      if (hi - lo < 1e-6) {
+        lo -= 1;
+        hi += 1;
+      }
+      final invert = s.key == 'pace' || s.key == 'gap' || s.key == 'gct';
+
+      double yOf(double v) {
+        final f = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+        final g = invert ? 1 - f : f;
+        return top + inner + (1 - g) * (laneH - inner * 2);
+      }
+
+      final frame = Paint()
+        ..color = gridColor
+        ..strokeWidth = 1;
+      for (final frac in const [0.0, 0.5, 1.0]) {
+        final y = top + inner + frac * (laneH - inner * 2);
+        canvas.drawLine(Offset(gutter, y), Offset(w - right, y), frame);
+      }
+
+      // Real y-axis numbers: top of lane is the max (or fastest pace).
+      final paint = Paint()..color = s.color;
+      final topV = invert ? lo : hi;
+      final botV = invert ? hi : lo;
+      _text(canvas, fmt(topV, s.unit), Offset(gutter + 4, top + inner - 9),
+          s.color.withValues(alpha: 0.85), 9);
+      _text(canvas, fmt(botV, s.unit),
+          Offset(gutter + 4, top + laneH - inner - 3),
+          s.color.withValues(alpha: 0.85), 9);
+      _text(canvas, s.label, Offset(w - right + 4, top + laneH / 2 - 5),
+          s.color.withValues(alpha: 0.9), 9);
+
       final path = Path();
       var started = false;
       for (var i = 0; i < n; i++) {
         final v = s.value(points[i]);
-        if (v == null || (v <= 0 && s.key != 'pace' && s.key != 'gap')) {
+        if (v == null || ((s.key != 'pace' && s.key != 'gap') && v <= 0)) {
           started = false;
           continue;
         }
-        final pt = Offset(xOf(i), yOf(norm(s, v)));
+        final pt = Offset(xOf(i), yOf(v));
         if (!started) {
           path.moveTo(pt.dx, pt.dy);
           started = true;
@@ -355,11 +388,20 @@ class _MultiPainter extends CustomPainter {
       canvas.drawPath(
         path,
         Paint()
-          ..color = s.color
-          ..strokeWidth = 1.8
+          ..color = paint.color
+          ..strokeWidth = 1.7
           ..style = PaintingStyle.stroke
           ..strokeCap = StrokeCap.round,
       );
+
+      final idx = cursor.value;
+      if (idx != null && idx >= 0 && idx < n) {
+        final cv = s.value(points[idx]);
+        if (cv != null) {
+          canvas.drawCircle(Offset(xOf(idx), yOf(cv)), 3.0,
+              Paint()..color = paint.color);
+        }
+      }
     }
 
     final idx = cursor.value;
@@ -372,19 +414,32 @@ class _MultiPainter extends CustomPainter {
           ..color = gridColor.withValues(alpha: 0.9)
           ..strokeWidth = 1.2,
       );
-      for (final s in series) {
-        final v = s.value(points[idx]);
-        if (v == null) continue;
-        canvas.drawCircle(
-          Offset(x, yOf(norm(s, v))),
-          3.2,
-          Paint()..color = s.color,
-        );
-      }
     }
   }
 
+  void _text(Canvas canvas, String t, Offset at, Color color, double size) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: t,
+        style: TextStyle(
+          color: color,
+          fontSize: size,
+          fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, at);
+  }
+
   @override
-  bool shouldRepaint(covariant _MultiPainter old) =>
-      old.points != points || old.series != series;
+  bool shouldRepaint(covariant _MultiPainter old) {
+    if (old.points != points) return true;
+    if (old.series.length != series.length) return true;
+    for (var i = 0; i < series.length; i++) {
+      if (old.series[i].key != series[i].key) return true;
+    }
+    return false;
+  }
 }

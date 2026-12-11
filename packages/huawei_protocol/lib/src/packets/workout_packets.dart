@@ -769,12 +769,24 @@ WorkoutSeries? parseWorkoutSeries(HuaweiTlv tlv) {
       off += w;
     }
 
+    // Firmware that omits inner-bit 0 still reports stepRate (outer bit 2):
+    // that IS cadence in steps per minute.
+    final cadenceFinal = (cadence != null && cadence > 0 && cadence < 300)
+        ? cadence
+        : (stepRate != null && stepRate > 0 && stepRate < 300 ? stepRate : null);
+    // speed raw is decimetres per second (16..26 for a 1.6-2.6 m/s run);
+    // stride = speed / (cadence/60), reported in mm per step.
+    final speedMps = (speedCmS != null && speedCmS > 0) ? speedCmS / 10.0 : null;
+    final strideMm = (iStepLen != null && iStepLen > 0)
+        ? iStepLen
+        : (speedMps != null && cadenceFinal != null && cadenceFinal > 0)
+            ? ((speedMps / (cadenceFinal / 60.0)) * 1000).round()
+            : null;
+
     samples.add(WorkoutSample(
       timestampSec: startTimestamp + intervalSec * i,
       heartRate: (hr != null && hr > 25 && hr < 250) ? hr : null,
-      cadenceSpm: (cadence != null && cadence > 0 && cadence < 300)
-          ? cadence
-          : null,
+      cadenceSpm: cadenceFinal,
       stepRate: (stepRate != null && stepRate > 0) ? stepRate : null,
       calories: calories,
       speedCmS: (speedCmS != null && speedCmS > 0) ? speedCmS : null,
@@ -784,7 +796,7 @@ WorkoutSeries? parseWorkoutSeries(HuaweiTlv tlv) {
       frequency: frequency,
       cyclingPower: cyclingPower,
       cadenceRaw: iCadence,
-      stepLengthMm: (iStepLen != null && iStepLen > 0) ? iStepLen : null,
+      stepLengthMm: strideMm,
       groundContactMs: (iGct != null && iGct > 0) ? iGct : null,
       impact: iImpact,
       verticalOscillation: (iSwing != null && iSwing > 0) ? iSwing : null,
@@ -856,6 +868,9 @@ List<TrackPoint> enrichTrackWithSeries(
     out.add(p.copyWith(
       heartRate: best.heartRate,
       cadence: best.cadenceSpm,
+      speed: (best.speedCmS != null && best.speedCmS! > 0)
+          ? best.speedCmS! / 10.0
+          : p.speed,
       strideLengthMm: best.stepLengthMm,
       groundContactMs: best.groundContactMs,
       verticalOscillation: best.verticalOscillation,
