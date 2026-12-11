@@ -979,7 +979,11 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                               style: AppType.numeric(p.textPrimary,
                                   size: 14, weight: 680),
                             ),
-                            if (w.avgHeartRate != null) ...[
+                            // Legacy band rows stored the run's MIN HR in
+                            // avgHeartRate; only show a value once the summary
+                            // carries a real min (post-fix payloads do).
+                            if (w.avgHeartRate != null &&
+                                w.minHeartRate != null) ...[
                               const SizedBox(height: 3),
                               Row(
                                 mainAxisSize: MainAxisSize.min,

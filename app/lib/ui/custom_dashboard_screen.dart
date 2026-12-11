@@ -1028,8 +1028,18 @@ class _RunningFormHeroCard extends StatelessWidget {
             ],
           );
 
-          final right = Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          Widget divider() => Container(
+                width: 1,
+                height: 28,
+                margin: const EdgeInsets.symmetric(horizontal: 8),
+                color: p.isDark ? const Color(0x14FFFFFF) : p.cardBorder,
+              );
+
+          final right = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
               color: p.fill,
               borderRadius: BorderRadius.circular(14),
@@ -1037,22 +1047,25 @@ class _RunningFormHeroCard extends StatelessWidget {
             child: Row(
               children: [
                 predCol('5K', form.p5k ?? '—'),
-                Container(
-                  width: 1,
-                  height: 28,
-                  margin: const EdgeInsets.symmetric(horizontal: 10),
-                  color: p.isDark ? const Color(0x14FFFFFF) : p.cardBorder,
-                ),
+                divider(),
                 predCol('10K', form.p10k ?? '—'),
-                Container(
-                  width: 1,
-                  height: 28,
-                  margin: const EdgeInsets.symmetric(horizontal: 10),
-                  color: p.isDark ? const Color(0x14FFFFFF) : p.cardBorder,
-                ),
+                divider(),
+                predCol('15K', form.p15k ?? '—'),
+                divider(),
                 predCol('21.1K', form.p21k ?? '—'),
-              ],
-            ),
+                divider(),
+                predCol('42.2K', form.p42k ?? '—'),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 6, left: 2),
+                child: Text(
+                  'Daniels equivalents · Riegel 1.06-1.08 check',
+                  style: AppType.caption(p.textMuted, size: 9.5),
+                ),
+              ),
+            ],
           );
 
           if (wide) {

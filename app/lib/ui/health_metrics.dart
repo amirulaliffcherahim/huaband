@@ -197,8 +197,11 @@ String relativeTimestampLabel(int epochSec) {
   final p21k = hasRunVdot
       ? (fmtSec(p21kSec) ?? (preds['tHalf'] as String?) ?? (preds['21k'] as String?))
       : ((preds['tHalf'] as String?) ?? (preds['21k'] as String?) ?? fmtSec(p21kSec));
-  final p15k = fmtSec(pmcPreds['15k']);
-  final p42k = fmtSec(pmcPreds['fm']);
+  // PMc detail first (Daniels + Riegel pair), then the analytics fallback.
+  final p15k = fmtSec(pmcPreds['15k']) ?? (preds['t15k'] as String?);
+  final p42k = fmtSec(pmcPreds['fm']) ??
+      (preds['tMarathon'] as String?) ??
+      (preds['t42k'] as String?);
 
   return (
     vo2: vo2,
