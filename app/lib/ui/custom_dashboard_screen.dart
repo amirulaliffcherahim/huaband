@@ -135,7 +135,7 @@ class CustomDashboardScreen extends StatelessWidget {
                 const SizedBox(height: 4),
                 Center(
                   child: Text(
-                    '${gridCards.length} cards · ${prefs.visibleCards.length} enabled · tap Edit to customize',
+                    '${gridCards.length} visible · ${(prefs.visibleCards.length - gridCards.length).clamp(0, 99)} merged · ${prefs.visibleCards.length} enabled · tap Edit to customize',
                     style: AppType.caption(p.textMuted, size: 11),
                   ),
                 ),

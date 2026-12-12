@@ -76,6 +76,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
   List<Map<String, dynamic>> _eventsOn(String date) =>
       _list('events').where((e) => e['date'] == date).toList();
 
+  List<Map<String, dynamic>> _painOn(String date) =>
+      _list('pain').where((e) => e['date'] == date).toList();
+
+  String _painLabel(Map<String, dynamic> e) {
+    final site = (e['site'] ?? 'pain').toString();
+    final s = e['soreness'];
+    final cap = site[0].toUpperCase() + site.substring(1);
+    return s == null ? cap : '$cap soreness · $s/5';
+  }
+
   List<Map<String, dynamic>> _scheduledFor(DateTime day) {
     // repeat is a Mon..Sun bitfield (bit 0 = Monday).
     final bit = 1 << (day.weekday - 1);
@@ -155,6 +165,13 @@ class _CalendarScreenState extends State<CalendarScreen> {
                                   AppType.caption(p.textMuted, size: 11)),
                         ),
                       ),
+                    SizedBox(
+                      width: 38,
+                      child: Center(
+                        child: Text('Wk',
+                            style: AppType.caption(p.textMuted, size: 10)),
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -172,6 +189,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
                             todayIso: todayIso,
                           ),
                         ),
+                      SizedBox(
+                        width: 38,
+                        child: _weekKm(p, week * 7 - leading + 1, daysInMonth),
+                      ),
                     ],
                   ),
                 const SizedBox(height: 8),
@@ -229,8 +250,15 @@ class _CalendarScreenState extends State<CalendarScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                if (ran) _dot(p.chartGood),
-                if (planned) _dot(p.accent),
+                // Adherence without extra labels: past planned + not run is a
+                // hollow ring; future planned is blue; done is filled teal.
+                if (planned && ran) _dot(p.chartGood),
+                if (planned && !ran && iso.compareTo(todayIso) >= 0)
+                  _dot(p.accent),
+                if (planned && !ran && iso.compareTo(todayIso) < 0)
+                  _ring(p.textMuted),
+                if (!planned && ran) _dot(p.chartGood),
+                if (_painOn(iso).isNotEmpty) _dot(p.highlight),
                 if (events.isNotEmpty) _dot(p.chartWarn),
                 if (mark?['note'] != null &&
                     (mark!['note'] as String).isNotEmpty)
@@ -250,6 +278,37 @@ class _CalendarScreenState extends State<CalendarScreen> {
         decoration: BoxDecoration(color: color, shape: BoxShape.circle),
       );
 
+  Widget _ring(Color color) => Container(
+        width: 5,
+        height: 5,
+        margin: const EdgeInsets.symmetric(horizontal: 1.2),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: color.withValues(alpha: 0.65), width: 1),
+        ),
+      );
+
+  /// Total run km for the Monday-Sunday row starting at [firstDayNumber].
+  Widget _weekKm(AppPalette p, int firstDayNumber, int daysInMonth) {
+    var metres = 0.0;
+    for (var d = firstDayNumber; d < firstDayNumber + 7; d++) {
+      if (d < 1 || d > daysInMonth) continue;
+      final iso = _iso(DateTime(_month.year, _month.month, d));
+      metres += _runsOn(iso)
+          .fold<double>(0, (a, r) => a + ((r['distance_m'] as num?) ?? 0));
+    }
+    final km = metres / 1000;
+    return Center(
+      child: Text(
+        km > 0 ? '${km.toStringAsFixed(1)}k' : '—',
+        style: AppType.numeric(km > 0 ? p.textSecondary : p.textMuted,
+            size: 10.5, weight: 600),
+      ),
+    );
+  }
+
+
+
   Widget _legend(AppPalette p) => Wrap(
         spacing: 12,
         runSpacing: 4,
@@ -257,6 +316,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
           _legendItem(p, p.chartGood, 'Ran'),
           _legendItem(p, p.accent, 'Planned'),
           _legendItem(p, p.chartWarn, 'Event'),
+          _legendItem(p, p.highlight, 'Pain'),
           _legendItem(p, p.textMuted, 'Note'),
         ],
       );
@@ -375,6 +435,21 @@ class _CalendarScreenState extends State<CalendarScreen> {
                             '${e['name']} · ${e['distanceKm']} km',
                             style: AppType.body(px.textPrimary, size: 13),
                           ),
+                        ),
+                      ],
+                    ),
+                  ),
+                for (final e in _painOn(iso))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        Icon(Icons.healing_rounded,
+                            size: 16, color: px.highlight),
+                        const SizedBox(width: 8),
+                        Text(
+                          _painLabel(e),
+                          style: AppType.body(px.textPrimary, size: 13),
                         ),
                       ],
                     ),

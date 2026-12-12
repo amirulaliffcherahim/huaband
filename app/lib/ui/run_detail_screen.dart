@@ -362,7 +362,8 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                           ),
                           if (stat.inRange != null &&
                               label != 'Stride' &&
-                              label != 'Cadence')
+                              label != 'Cadence'
+                              && label != 'Contact')
                             Text(stat.inRange! ? 'in range' : 'outside range',
                                 style: AppType.caption(
                                     stat.inRange! ? p.good : p.chartWarn,

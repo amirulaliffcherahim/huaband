@@ -2270,7 +2270,8 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                         ),
                         if (stat.inRange != null &&
                             label != 'Stride' &&
-                            label != 'Cadence')
+                            label != 'Cadence'
+                            && label != 'Contact')
                           Text(
                             stat.inRange! ? 'in range' : 'outside range',
                             style: AppType.caption(
