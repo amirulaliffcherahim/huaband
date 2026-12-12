@@ -169,6 +169,12 @@ class WorkoutSummary {
   final int? avgHeartRate;
   final int? maxHeartRate;
   final int? minHeartRate;
+  /// Zone boundaries the band used for this workout. Six values for running:
+  /// either bpm (HR model) or s/km (pace model), decided by magnitude.
+  final List<int>? zoneBounds;
+  /// Seconds spent in the first five zones; the band reports no time for the
+  /// open-ended top zone.
+  final List<int>? zoneSeconds;
 
   WorkoutSummary({
     required this.number,
@@ -198,7 +204,16 @@ class WorkoutSummary {
     this.avgHeartRate,
     this.maxHeartRate,
     this.minHeartRate,
+    this.zoneBounds,
+    this.zoneSeconds,
+
   });
+  /// 'pace' when the band stored s/km bounds, otherwise 'bpm'.
+  String? get zoneMode {
+    final b = zoneBounds;
+    if (b == null || b.isEmpty) return null;
+    return b.any((v) => v > 300) ? 'pace' : 'bpm';
+  }
 
   String get typeName => WorkoutType.name(type ?? 0xFF);
 
@@ -247,6 +262,20 @@ class WorkoutSummary {
       // (17/0A) or the minute samples, server-side.
       maxHeartRate: hr(1),
       minHeartRate: hr(0),
+      zoneBounds: () {
+        final out = <int>[];
+        for (var t = 0x50; t <= 0x55; t++) {
+          if (c.contains(t)) out.add(c.getShort(t));
+        }
+        return out.isEmpty ? null : out;
+      }(),
+      zoneSeconds: () {
+        final out = <int>[];
+        for (var t = 0x56; t <= 0x5A; t++) {
+          if (c.contains(t)) out.add(c.getShort(t));
+        }
+        return out.isEmpty ? null : out;
+      }(),
     );
   }
 }
@@ -266,6 +295,50 @@ class WorkoutTotalsPacket {
       commandId: cmdId,
       tlv: tlv,
       encrypted: true,
+    );
+  }
+}
+
+/// `17/0C` pace splits. Wire format is not documented; the request mirrors
+/// the captured frame `81{02:workout, 08:page}` and the response carries the
+/// blob inside 0x83/0x84.
+class WorkoutPacePacket {
+  static const int cmdId = 0x0C;
+
+  static List<Uint8List> encodeRequest(
+    ParamsProvider params, {
+    required int workoutNumber,
+    int page = 0,
+  }) {
+    final tlv = HuaweiTlv()
+      ..putTlv(
+        0x81,
+        HuaweiTlv()
+          ..putShort(0x02, workoutNumber)
+          ..putShort(0x08, page),
+      );
+    return HuaweiFrameCodec.encodePacket(
+      params: params,
+      serviceId: WorkoutService.id,
+      commandId: cmdId,
+      tlv: tlv,
+      encrypted: true,
+    );
+  }
+
+  static ({int workoutNumber, Uint8List? raw}) parse(HuaweiTlv tlv) {
+    if (!tlv.contains(0x81)) return (workoutNumber: 0, raw: null);
+    final c = tlv.getObject(0x81);
+    Uint8List? raw;
+    for (final tag in const [0x84, 0x83, 0x82]) {
+      if (c.contains(tag)) {
+        raw = c.getBytes(tag);
+        break;
+      }
+    }
+    return (
+      workoutNumber: c.contains(0x02) ? c.getShort(0x02) : 0,
+      raw: raw,
     );
   }
 }

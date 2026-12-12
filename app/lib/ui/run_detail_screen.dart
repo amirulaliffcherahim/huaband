@@ -201,6 +201,14 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                 const SizedBox(height: 14),
                 _formCard(p, sci.form!),
               ],
+              if (sci != null && sci.splits.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                _splitsCard(p, sci.splits),
+              ],
+              if (sci?.bandZones != null) ...[
+                const SizedBox(height: 14),
+                _bandZonesCard(p, sci!.bandZones!),
+              ],
               if (sci?.efficiency != null && !sci!.efficiency!.isEmpty) ...[
                 const SizedBox(height: 14),
                 _efficiencyCard(p, sci.efficiency!),
@@ -361,6 +369,191 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
           ],
         ),
       );
+
+  Widget _splitsCard(AppPalette p, List<RunSplit> splits) {
+    final full = splits.where((s) => !s.partial).toList();
+    final avg = full.isEmpty
+        ? null
+        : full.fold<double>(0, (a, s) => a + (s.paceSecPerKm ?? 0)) /
+            full.where((s) => s.paceSecPerKm != null).length;
+    String pace(double? s) => s == null
+        ? '—'
+        : "${s ~/ 60}'${(s.round() % 60).toString().padLeft(2, '0')}\"";
+    return ZenCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('Splits', style: AppType.cardTitle(p.textPrimary)),
+              const Spacer(),
+              Text(
+                avg == null ? 'per km' : 'avg ${pace(avg)} /km',
+                style: AppType.caption(p.textMuted, size: 10.5),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Cut from the band 1 Hz distance and time stream.',
+            style: AppType.caption(p.textMuted, size: 10.5),
+          ),
+          const SizedBox(height: 10),
+          for (final s in splits)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 44,
+                    child: Text(
+                      s.partial
+                          ? '${(s.distanceM / 1000).toStringAsFixed(2)} km'
+                          : '${s.km} km',
+                      style: AppType.caption(p.textMuted, size: 11),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 54,
+                    child: Text(
+                      pace(s.paceSecPerKm),
+                      style: AppType.numeric(p.textPrimary,
+                          size: 13, weight: 680),
+                    ),
+                  ),
+                  Expanded(
+                    child: _splitBar(p, s.paceSecPerKm, avg),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 52,
+                    child: Text(
+                      s.avgHrBpm == null
+                          ? '—'
+                          : '${s.avgHrBpm!.round()} bpm',
+                      style: AppType.caption(p.textMuted, size: 10),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 46,
+                    child: Text(
+                      (s.elevGainM ?? 0) > 0
+                          ? '+${s.elevGainM!.round()} m'
+                          : '${(s.elevLossM ?? 0).round()} m',
+                      style: AppType.caption(p.textMuted, size: 10),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Fast/slow bar around the average: left = faster, right = slower.
+  Widget _splitBar(AppPalette p, double? paceSec, double? avgSec) {
+    if (paceSec == null || avgSec == null || avgSec <= 0) {
+      return const SizedBox(height: 8);
+    }
+    final delta = (paceSec - avgSec) / avgSec;
+    final frac = (delta.abs() / 0.2).clamp(0.04, 1.0);
+    final faster = delta < 0;
+    return SizedBox(
+      height: 8,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Container(
+              decoration: BoxDecoration(
+                color: p.fill,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          ),
+          Align(
+            alignment: faster ? Alignment.centerLeft : Alignment.centerRight,
+            child: FractionallySizedBox(
+              widthFactor: frac,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: faster ? p.good : p.chartWarn,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bandZonesCard(AppPalette p, BandZones z) {
+    final maxSec = z.seconds.isEmpty
+        ? 0
+        : z.seconds.reduce((a, b) => a > b ? a : b);
+    String bound(int v) =>
+        z.mode == 'pace' ? "${v ~/ 60}'${(v % 60).toString().padLeft(2, '0')}\"" : '$v';
+    return ZenCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(z.mode == 'pace' ? 'Band pace zones' : 'Band HR zones',
+                  style: AppType.cardTitle(p.textPrimary)),
+              const Spacer(),
+              Text('computed by the band',
+                  style: AppType.caption(p.textMuted, size: 10.5)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            z.mode == 'pace'
+                ? 'Seconds the band attributes to each pace zone, with the bounds it was configured with.'
+                : 'Seconds the band attributes to each heart-rate zone, with the bounds it was configured with.',
+            style: AppType.caption(p.textMuted, size: 10.5),
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < z.seconds.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 54,
+                    child: Text(
+                      'Z${i + 1} ${i < z.bounds.length - 1 ? bound(z.bounds[i]) + '–' + bound(z.bounds[i + 1]) : ''}',
+                      style: AppType.caption(p.textMuted, size: 10),
+                    ),
+                  ),
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: maxSec > 0 ? z.seconds[i] / maxSec : 0,
+                        minHeight: 7,
+                        backgroundColor: p.fill,
+                        valueColor: AlwaysStoppedAnimation(p.accent),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 46,
+                    child: Text(
+                      '${z.seconds[i] ~/ 60}m ${z.seconds[i] % 60}s',
+                      style: AppType.numeric(p.textPrimary,
+                          size: 11, weight: 640),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _efficiencyCard(AppPalette p, RunningEfficiency e) => ZenCard(
         child: Column(

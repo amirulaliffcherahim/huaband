@@ -2027,6 +2027,32 @@ class BandController extends ChangeNotifier {
       } catch (e) {
         logger.logInfo('DUMP: 17/08 failed $e');
       }
+      // 17/0C pace splits: undocumented blob, dump it raw so the field map
+      // comes from the wire instead of a guess.
+      for (var pg = 0; pg < 2; pg++) {
+        try {
+          final pkt = await d.sendAndWait(
+            WorkoutService.id,
+            WorkoutPacePacket.cmdId,
+            WorkoutPacePacket.encodeRequest(d.params,
+                workoutNumber: ref.number, page: pg),
+          );
+          final pace = WorkoutPacePacket.parse(pkt.tlv!);
+          final raw = pace.raw;
+          if (raw == null) {
+            logger.logInfo('DUMP: 17/0C page $pg no blob');
+            continue;
+          }
+          logger.logInfo('DUMP: 17/0C page $pg bytes=${raw.length}');
+          for (var o = 0; o < raw.length && o < 1024; o += 256) {
+            final end = (o + 256 < raw.length) ? o + 256 : raw.length;
+            logger.logInfo(
+                'DUMP: 17/0C p$pg[$o]=${_hexBytes(raw.sublist(o, end), 256)}');
+          }
+        } catch (e) {
+          logger.logInfo('DUMP: 17/0C page $pg failed $e');
+        }
+      }
       final pages = ref.dataCount > 0 ? ref.dataCount : 1;
       for (var n = 1; n <= pages && n <= 3; n++) {
         try {

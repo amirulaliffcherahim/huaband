@@ -144,6 +144,8 @@ class HealthApi {
             'workoutLoad': w.workoutLoad,
             'aerobicEffect': w.aerobicEffect,
             'recoveryTime': w.recoveryTime,
+            if (w.zoneBounds != null) 'zoneBounds': w.zoneBounds,
+            if (w.zoneSeconds != null) 'zoneSeconds': w.zoneSeconds,
             'track': [
               for (final p in (tracks[w.number] ?? const <TrackPoint>[]))
                 {
@@ -1330,6 +1332,10 @@ class RunDeepDive {
   final RunningForm? form;
   /// Oxygen/pace model outputs (Daniels 1979 + Friel EF).
   final RunningEfficiency? efficiency;
+  /// Per-km splits cut from the band's measured distance/time stream.
+  final List<RunSplit> splits;
+  /// Zone time the band itself computed (17/08 tags 0x50-0x5A).
+  final BandZones? bandZones;
 
   const RunDeepDive({
     required this.canonicalId,
@@ -1353,6 +1359,8 @@ class RunDeepDive {
     this.annotation,
     this.form,
     this.efficiency,
+    this.splits = const [],
+    this.bandZones,
   });
 
   factory RunDeepDive.fromJson(Map<String, dynamic> m) {
@@ -1392,12 +1400,80 @@ class RunDeepDive {
       form: (a['form'] as Map?) == null
           ? null
           : RunningForm.fromJson((a['form'] as Map).cast<String, dynamic>()),
+      splits: ((sum['splits'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => RunSplit.fromJson(e.cast<String, dynamic>()))
+          .toList(),
+      bandZones: sum['band_zones'] is Map
+          ? BandZones.fromJson(
+              (sum['band_zones'] as Map).cast<String, dynamic>())
+          : null,
       efficiency: (a['efficiency'] as Map?) == null
           ? null
           : RunningEfficiency.fromJson(
               (a['efficiency'] as Map).cast<String, dynamic>()),
     );
   }
+}
+
+/// One kilometre split from the band's measured distance/time stream.
+class RunSplit {
+  final int km;
+  final bool partial;
+  final int distanceM;
+  final int seconds;
+  final double? paceSecPerKm;
+  final double? avgHrBpm;
+  final double? elevGainM;
+  final double? elevLossM;
+  final double? avgCadenceSpm;
+
+  const RunSplit({
+    required this.km,
+    this.partial = false,
+    required this.distanceM,
+    required this.seconds,
+    this.paceSecPerKm,
+    this.avgHrBpm,
+    this.elevGainM,
+    this.elevLossM,
+    this.avgCadenceSpm,
+  });
+
+  factory RunSplit.fromJson(Map<String, dynamic> m) => RunSplit(
+        km: (m['km'] as num?)?.toInt() ?? 0,
+        partial: m['partial'] == true,
+        distanceM: (m['distance_m'] as num?)?.toInt() ?? 0,
+        seconds: (m['seconds'] as num?)?.toInt() ?? 0,
+        paceSecPerKm: (m['pace_s_per_km'] as num?)?.toDouble(),
+        avgHrBpm: (m['avg_hr_bpm'] as num?)?.toDouble(),
+        elevGainM: (m['elev_gain_m'] as num?)?.toDouble(),
+        elevLossM: (m['elev_loss_m'] as num?)?.toDouble(),
+        avgCadenceSpm: (m['avg_cadence_spm'] as num?)?.toDouble(),
+      );
+}
+
+/// Zone model the band used itself: six bounds plus five closed-zone seconds.
+class BandZones {
+  final String mode;
+  final List<int> bounds;
+  final List<int> seconds;
+
+  const BandZones({
+    required this.mode,
+    required this.bounds,
+    required this.seconds,
+  });
+
+  factory BandZones.fromJson(Map<String, dynamic> m) => BandZones(
+        mode: m['mode']?.toString() ?? 'bpm',
+        bounds: [
+          for (final v in (m['bounds'] as List?) ?? const []) (v as num).toInt(),
+        ],
+        seconds: [
+          for (final v in (m['seconds'] as List?) ?? const []) (v as num).toInt(),
+        ],
+      );
 }
 
 /// One averaged running-dynamics statistic with its literature reference range.
