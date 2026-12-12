@@ -1458,11 +1458,16 @@ class BandZones {
   final String mode;
   final List<int> bounds;
   final List<int> seconds;
+  /// Seconds in the run that sit slower than the first bound.
+  final int belowZ1S;
+  final int totalS;
 
   const BandZones({
     required this.mode,
     required this.bounds,
     required this.seconds,
+    this.belowZ1S = 0,
+    this.totalS = 0,
   });
 
   factory BandZones.fromJson(Map<String, dynamic> m) => BandZones(
@@ -1473,6 +1478,8 @@ class BandZones {
         seconds: [
           for (final v in (m['seconds'] as List?) ?? const []) (v as num).toInt(),
         ],
+        belowZ1S: (m['below_z1_s'] as num?)?.toInt() ?? 0,
+        totalS: (m['total_s'] as num?)?.toInt() ?? 0,
       );
 }
 

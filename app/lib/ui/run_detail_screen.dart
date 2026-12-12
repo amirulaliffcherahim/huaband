@@ -223,7 +223,10 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                         sci?.trimp != null ? sci!.trimp!.toStringAsFixed(0) : '—'),
                     _tile('EF',
                         sci?.efGap != null ? sci!.efGap!.toStringAsFixed(2) : '—'),
-                    _tile('Decoupling',
+                    _tile(
+                        sci?.decouplingRating == 'negative_split'
+                            ? 'Decoupling · neg split'
+                            : 'Decoupling',
                         sci?.decouplingPct != null
                             ? '${sci!.decouplingPct!.toStringAsFixed(1)}%'
                             : '—'),
@@ -356,7 +359,9 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                             style: AppType.numeric(p.textPrimary,
                                 size: 14, weight: 680),
                           ),
-                          if (stat.inRange != null && label != 'Stride')
+                          if (stat.inRange != null &&
+                              label != 'Stride' &&
+                              label != 'Cadence')
                             Text(stat.inRange! ? 'in range' : 'outside range',
                                 style: AppType.caption(
                                     stat.inRange! ? p.good : p.chartWarn,
@@ -515,6 +520,44 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
             style: AppType.caption(p.textMuted, size: 10.5),
           ),
           const SizedBox(height: 12),
+          if (z.belowZ1S > 0)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 54,
+                    child: Text(
+                      z.mode == 'pace'
+                          ? '<Z1 >${bound(z.bounds[0])}'
+                          : '<Z1 <${z.bounds.isNotEmpty ? z.bounds[0] : 0}',
+                      style: AppType.caption(p.textMuted, size: 10),
+                    ),
+                  ),
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: maxSec > 0 ? z.belowZ1S / maxSec : 0,
+                        minHeight: 7,
+                        backgroundColor: p.fill,
+                        valueColor:
+                            AlwaysStoppedAnimation(p.textMuted),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 46,
+                    child: Text(
+                      '${z.belowZ1S ~/ 60}m ${z.belowZ1S % 60}s',
+                      style: AppType.numeric(p.textMuted,
+                          size: 11, weight: 640),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           for (var i = 0; i < z.seconds.length; i++)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
