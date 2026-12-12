@@ -219,7 +219,10 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                         sci?.decouplingPct != null
                             ? '${sci!.decouplingPct!.toStringAsFixed(1)}%'
                             : '—'),
-                    _tile('Elev gain',
+                    _tile(
+                        sci?.elevSource == 'srtm30m'
+                            ? 'Elev gain (terrain)'
+                            : 'Elev gain',
                         (sci?.elevGainM ?? 0) > 0
                             ? '${sci!.elevGainM!.round()} m'
                             : '—'),

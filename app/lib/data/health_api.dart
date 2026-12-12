@@ -1304,6 +1304,8 @@ class RunDeepDive {
   final double? avgGapSecPerKm;
   final double? avgGhapSecPerKm;
   final double? elevGainM;
+  /// Where the elevation profile came from: band, or srtm30m terrain.
+  final String? elevSource;
   final double? trimp;
   final double? avgHrBpm;
   /// Distance of the run this effort was found inside.
@@ -1329,6 +1331,7 @@ class RunDeepDive {
     this.avgGapSecPerKm,
     this.avgGhapSecPerKm,
     this.elevGainM,
+    this.elevSource,
     this.trimp,
     this.avgHrBpm,
     this.runDistanceKm,
@@ -1362,6 +1365,7 @@ class RunDeepDive {
       avgGapSecPerKm: (sum['avg_gap_sec_per_km'] as num?)?.toDouble(),
       avgGhapSecPerKm: (sum['avg_ghap_sec_per_km'] as num?)?.toDouble(),
       elevGainM: (sum['elev_gain_m'] as num?)?.toDouble(),
+      elevSource: sum['elev_source']?.toString(),
       trimp: (ld['trimp'] as num?)?.toDouble(),
       avgHrBpm: (sum['avg_hr_bpm'] as num?)?.toDouble(),
       maxHrBpm: (sum['max_hr_bpm'] as num?)?.toDouble(),
