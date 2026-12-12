@@ -525,6 +525,8 @@ class DashboardScreen extends StatelessWidget {
             const SizedBox(height: 14),
             _PredictionsCard(analytics: analytics, controller: controller),
             const SizedBox(height: 14),
+            _PercentilesCard(controller: controller),
+            const SizedBox(height: 14),
             _EventsCard(
               analytics: analytics,
               controller: controller,
@@ -1164,8 +1166,9 @@ class _PhysiologyCard extends StatelessWidget {
             for (final v in (ph['karvonenZones'] as List?) ?? const [])
               (v as num).toInt(),
           ];
-    final zoneMinutes =
-        (ph['zoneMinutes'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final zoneMinutes = ((ph['zoneMinutes7d'] ?? ph['zoneMinutes']) as Map?)
+            ?.cast<String, dynamic>() ??
+        const {};
     final minutes = [
       for (final k in const ['z1', 'z2', 'z3', 'z4', 'z5'])
         (zoneMinutes[k] as num?)?.toInt() ?? 0,
@@ -1321,15 +1324,20 @@ class _PhysiologyCard extends StatelessWidget {
               embedded: true,
               header: Text('Time in zone · 7d',
                   style: AppType.label(p.textSecondary, size: 12.5)),
-              child: ZenBarChart(
-                bars: [
-                  for (var i = 0; i < 5; i++)
-                    (label: 'Z${i + 1}', value: minutes[i]),
-                ],
-                colors: Brand.zoneTones,
-                height: 96,
-                format: (v) => '${v}m',
-              ),
+              child: minutes.every((m) => m == 0)
+                  ? Text(
+                      'No heart-rate minutes recorded this week yet.',
+                      style: AppType.caption(p.textMuted, size: 11.5),
+                    )
+                  : ZenBarChart(
+                      bars: [
+                        for (var i = 0; i < 5; i++)
+                          (label: 'Z${i + 1}', value: minutes[i]),
+                      ],
+                      colors: Brand.zoneTones,
+                      height: 96,
+                      format: (v) => '${v}m',
+                    ),
             ),
             const SizedBox(height: 8),
             Align(
@@ -1353,6 +1361,174 @@ class _PhysiologyCard extends StatelessWidget {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('HR zones applied: $zones')),
     );
+  }
+}
+
+/// Fitness percentile report. All percentile math runs on hua-node against
+/// published reference tables (FRIEND 2015, NHMS 2023, RunRepeat deciles);
+/// the app only formats the result and says where each number came from.
+class _PercentilesCard extends StatefulWidget {
+  final BandController controller;
+  const _PercentilesCard({required this.controller});
+
+  @override
+  State<_PercentilesCard> createState() => _PercentilesCardState();
+}
+
+class _PercentilesCardState extends State<_PercentilesCard> {
+  Future<Map<String, dynamic>?>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    final api = widget.controller.api;
+    if (api != null) {
+      _future = api.percentiles(widget.controller.pairedMac ?? 'default');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return ZenCard(
+      child: FutureBuilder<Map<String, dynamic>?>(
+        future: _future,
+        builder: (context, snap) {
+          final data = snap.data;
+          if (snap.connectionState == ConnectionState.waiting) {
+            return Text('Loading percentiles...',
+                style: AppType.caption(p.textMuted, size: 12));
+          }
+          if (data == null) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Percentiles', style: AppType.cardTitle(p.textPrimary)),
+                const SizedBox(height: 6),
+                Text('Server unreachable; percentile math runs on hua-node.',
+                    style: AppType.caption(p.textMuted, size: 11.5)),
+              ],
+            );
+          }
+          final demo =
+              (data['demographics'] as Map?)?.cast<String, dynamic>() ?? const {};
+          final metrics =
+              (data['metrics'] as Map?)?.cast<String, dynamic>() ?? const {};
+          final rows = <Widget>[];
+          for (final entry in metrics.entries) {
+            final m = (entry.value as Map?)?.cast<String, dynamic>() ?? const {};
+            final intl =
+                (m['international'] as Map?)?.cast<String, dynamic>() ?? const {};
+            final local =
+                (m['local'] as Map?)?.cast<String, dynamic>() ?? const {};
+            final label = switch (entry.key) {
+              'vo2max' => 'VO2max',
+              'bmi' => 'BMI',
+              'speed_5k' => '5K speed',
+              'speed_10k' => '10K speed',
+              'speed_hm' => 'Half marathon',
+              _ => entry.key,
+            };
+            final unit = (m['unit'] ?? '').toString();
+            final value = m['value'];
+            final shown = unit == 's'
+                ? _hhmmss((value as num?)?.toInt())
+                : '$value $unit';
+            final intlPct = intl['percentile'];
+            final localPct = local['percentile'];
+            final note = (local['note'] ?? intl['note'] ?? '').toString();
+            rows.add(Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(label,
+                            style: AppType.label(p.textPrimary, size: 13)),
+                      ),
+                      Text(shown,
+                          style: AppType.numeric(p.textPrimary,
+                              size: 14, weight: 700)),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    [
+                      if (intlPct != null)
+                        '${_ordinal(intlPct as num)} pct · ${intl['basis']}',
+                      if (localPct != null)
+                        'local ${_ordinal(localPct as num)} pct · ${local['basis']}',
+                    ].join('  ·  '),
+                    style: AppType.caption(p.textMuted, size: 11),
+                  ),
+                  if (note.isNotEmpty)
+                    Text(note, style: AppType.caption(p.textMuted, size: 10.5)),
+                ],
+              ),
+            ));
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('Percentiles',
+                        style: AppType.cardTitle(p.textPrimary)),
+                  ),
+                  Text(
+                    [
+                      if (demo['age'] != null) '${demo['age']}y',
+                      if (demo['sex'] != null) '${demo['sex']}',
+                      if (demo['bmi'] != null) 'BMI ${demo['bmi']}',
+                    ].join(' · '),
+                    style: AppType.caption(p.textMuted, size: 11),
+                  ),
+                ],
+              ),
+              if (demo['height_cm'] == null || demo['weight_kg'] == null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Add height, weight and birth year in Settings for full demographics.',
+                    style: AppType.caption(p.textMuted, size: 11),
+                  ),
+                ),
+              ...rows,
+              const SizedBox(height: 10),
+              Text(
+                'FRIEND = US adults measured by CPX; RunRepeat = race finishers. '
+                'Malaysian local percentiles exist only for BMI bands.',
+                style: AppType.caption(p.textMuted, size: 10),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  String _ordinal(num pct) {
+    final i = pct.round();
+    if (i >= 11 && i <= 13) return '${i}th';
+    return switch (i % 10) {
+      1 => '${i}st',
+      2 => '${i}nd',
+      3 => '${i}rd',
+      _ => '${i}th',
+    };
+  }
+
+  String _hhmmss(int? sec) {
+    if (sec == null || sec <= 0) return '—';
+    final h = sec ~/ 3600;
+    final m = (sec % 3600) ~/ 60;
+    final s = sec % 60;
+    return h > 0
+        ? '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}'
+        : '$m:${s.toString().padLeft(2, '0')}';
   }
 }
 

@@ -327,14 +327,29 @@ class _MultiPainter extends CustomPainter {
 
       // Scale from the real values this lane carries, every build: a newly
       // added stream or a removed one re-fits the lane immediately.
-      var lo = double.infinity;
-      var hi = -double.infinity;
+      final vals = <double>[];
       for (final pt in points) {
         final v = s.value(pt);
         if (v == null) continue;
-        if ((s.key != 'pace' && s.key != 'gap') && v <= 0) continue;
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
+        if (s.key == 'pace' || s.key == 'gap') {
+          // Slower than 1200 s/km is a stop, not a pace sample: it would drag
+          // the lane to 25'00" and flatten everything real.
+          if (v <= 0 || v > 1200) continue;
+        } else if (v <= 0) {
+          continue;
+        }
+        vals.add(v);
+      }
+      if (vals.isEmpty) continue;
+      vals.sort();
+      var lo = vals.first;
+      var hi = vals.last;
+      if (s.key == 'pace' || s.key == 'gap') {
+        // Keep the y-axis on p2..p98 so one traffic light cannot own the lane.
+        final a = vals[(vals.length * 0.02).floor().clamp(0, vals.length - 1)];
+        final b = vals[(vals.length * 0.98).ceil().clamp(0, vals.length - 1)];
+        lo = a;
+        hi = b;
       }
       if (!lo.isFinite || !hi.isFinite) continue;
       if (hi - lo < 1e-6) {
@@ -373,7 +388,9 @@ class _MultiPainter extends CustomPainter {
       var started = false;
       for (var i = 0; i < n; i++) {
         final v = s.value(points[i]);
-        if (v == null || ((s.key != 'pace' && s.key != 'gap') && v <= 0)) {
+        final stopped = v != null &&
+            ((s.key == 'pace' || s.key == 'gap') ? v > 1200 : v <= 0);
+        if (v == null || stopped) {
           started = false;
           continue;
         }

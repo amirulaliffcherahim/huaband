@@ -647,6 +647,11 @@ class HealthApi {
     return _request('PATCH', _uri('/api/profile'), body: patch);
   }
 
+  /// Fitness percentiles (VO2max, BMI, race speeds) from server reference tables.
+  Future<Map<String, dynamic>?> percentiles(String device) async {
+    return _request('GET', _uri('/api/analytics/percentiles', {'device': device}));
+  }
+
   Future<RiskSnapshot?> risk(String device) async {
     final m = await _request('GET', _uri('/api/analytics/risk', {'device': device}));
     if (m == null) return null;

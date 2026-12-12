@@ -32,7 +32,7 @@ class CustomDashboardScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     return AnimatedBuilder(
-      animation: DashboardPrefs.instance,
+      animation: Listenable.merge([DashboardPrefs.instance, controller]),
       builder: (context, _) {
         final prefs = DashboardPrefs.instance;
         final rawCards = prefs.visibleCards;
@@ -135,7 +135,7 @@ class CustomDashboardScreen extends StatelessWidget {
                 const SizedBox(height: 4),
                 Center(
                   child: Text(
-                    '${gridCards.length} of ${dashboardCards.length} cards · tap Edit to customize',
+                    '${gridCards.length} cards · ${prefs.visibleCards.length} enabled · tap Edit to customize',
                     style: AppType.caption(p.textMuted, size: 11),
                   ),
                 ),

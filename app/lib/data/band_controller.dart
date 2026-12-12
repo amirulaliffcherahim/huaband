@@ -2252,7 +2252,12 @@ class BandController extends ChangeNotifier {
   double? bodyHeightCm;
   double? bodyWeightKg;
 
-  Future<void> setBodyMetrics({double? heightCm, double? weightKg}) async {
+  Future<void> setBodyMetrics({
+    double? heightCm,
+    double? weightKg,
+    String? sex,
+    int? birthYear,
+  }) async {
     bodyHeightCm = heightCm;
     bodyWeightKg = weightKg;
     final a = api;
@@ -2260,6 +2265,8 @@ class BandController extends ChangeNotifier {
     await a.patchProfile({
       if (heightCm != null) 'height_cm': heightCm,
       if (weightKg != null) 'weight_kg': weightKg,
+      if (sex != null) 'sex': sex,
+      if (birthYear != null) 'birth_year': birthYear,
     });
     final pmc = await a.pmc(pairedMac ?? 'default', days: 90);
     if (pmc != null) pmcSnapshot = pmc;

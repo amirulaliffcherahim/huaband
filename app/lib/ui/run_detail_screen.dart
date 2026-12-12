@@ -348,7 +348,7 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                             style: AppType.numeric(p.textPrimary,
                                 size: 14, weight: 680),
                           ),
-                          if (stat.inRange != null)
+                          if (stat.inRange != null && label != 'Stride')
                             Text(stat.inRange! ? 'in range' : 'outside range',
                                 style: AppType.caption(
                                     stat.inRange! ? p.good : p.chartWarn,
@@ -386,12 +386,6 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                 Expanded(
                     child: ZenStat(
                         e.efficiencyFactor?.toStringAsFixed(1) ?? '—', 'EF')),
-                Expanded(
-                    child: ZenStat(
-                        e.cardiacDriftPct != null
-                            ? '${e.cardiacDriftPct!.toStringAsFixed(1)}%'
-                            : '—',
-                        'drift')),
               ],
             ),
           ],

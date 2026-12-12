@@ -2268,7 +2268,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                           style: AppType.numeric(p.textPrimary,
                               size: 14, weight: 680),
                         ),
-                        if (stat.inRange != null)
+                        if (stat.inRange != null && label != 'Stride')
                           Text(
                             stat.inRange! ? 'in range' : 'outside range',
                             style: AppType.caption(

@@ -122,7 +122,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   return ZenRow(
                     title: 'Dashboard cards',
                     subtitle:
-                        '${prefs.visibleCards.length} of ${dashboardCards.length} shown · '
+                        '${prefs.visibleCards.length} of ${dashboardCards.length} enabled · '
                         'reorder & layout',
                     icon: Icons.grid_view_rounded,
                     iconColor: p.textSecondary,
@@ -923,6 +923,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         TextEditingController(text: c.bodyHeightCm?.toString() ?? '');
     final weightCtrl =
         TextEditingController(text: c.bodyWeightKg?.toString() ?? '');
+    final birthYearCtrl = TextEditingController();
+    final sexCtrl = TextEditingController();
     final ok = await showBlurredSheet<bool>(
       context,
       title: 'Body metrics',
@@ -954,6 +956,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ZenField(
+                  controller: birthYearCtrl,
+                  label: 'Birth year',
+                  hint: 'e.g. 2003',
+                  keyboardType: TextInputType.number,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ZenField(
+                  controller: sexCtrl,
+                  label: 'Sex',
+                  hint: 'male / female',
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
@@ -977,12 +1000,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
         () => c.setBodyMetrics(
           heightCm: double.tryParse(heightCtrl.text.trim()),
           weightKg: double.tryParse(weightCtrl.text.trim()),
+          birthYear: int.tryParse(birthYearCtrl.text.trim()),
+          sex: sexCtrl.text.trim().isEmpty ? null : sexCtrl.text.trim(),
         ),
         'Body metrics saved',
       );
     }
     heightCtrl.dispose();
     weightCtrl.dispose();
+    birthYearCtrl.dispose();
+    sexCtrl.dispose();
   }
 
   // ── Watchfaces ───────────────────────────────────────────────────────
