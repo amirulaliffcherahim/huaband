@@ -682,6 +682,36 @@ class HealthApi {
     return out != null;
   }
 
+  // ---- Weekly AI planner ----
+  Future<Map<String, dynamic>?> plannerPrefs(String device) async =>
+      await _request('GET', _uri('/api/planner/prefs', {'device': device}));
+
+  Future<bool> plannerSavePrefs(
+      String device, Map<String, dynamic> prefs) async {
+    return await _request('POST', _uri('/api/planner/prefs'),
+            body: {'device': device, 'prefs': prefs}) !=
+        null;
+  }
+
+  Future<Map<String, dynamic>?> plannerLatest(String device) async =>
+      await _request('GET', _uri('/api/planner/latest', {'device': device}));
+
+  Future<Map<String, dynamic>?> plannerGenerate(String device,
+      {bool force = false}) async {
+    return await _request('POST', _uri('/api/planner/generate'), body: {
+      'device': device,
+      'force': force,
+    });
+  }
+
+  Future<bool> plannerAccept(String device) async =>
+      await _request('POST', _uri('/api/planner/accept'), body: {'device': device}) !=
+      null;
+
+  Future<bool> plannerDismiss(String device) async =>
+      await _request('POST', _uri('/api/planner/dismiss'), body: {'device': device}) !=
+      null;
+
   Future<RiskSnapshot?> risk(String device) async {
     final m = await _request('GET', _uri('/api/analytics/risk', {'device': device}));
     if (m == null) return null;

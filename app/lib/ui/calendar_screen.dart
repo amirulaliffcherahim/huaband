@@ -20,6 +20,7 @@ class CalendarScreen extends StatefulWidget {
 class _CalendarScreenState extends State<CalendarScreen> {
   late DateTime _month; // first day of the visible month
   Map<String, dynamic>? _data;
+  Map<String, dynamic>? _planner;
   String _device = '';
   bool _loading = true;
 
@@ -51,9 +52,11 @@ class _CalendarScreenState extends State<CalendarScreen> {
       from: _iso(first),
       to: _iso(last),
     );
+    final planner = await api.plannerLatest(_device);
     if (!mounted) return;
     setState(() {
       _data = data;
+      _planner = (planner?['plan'] as Map?)?.cast<String, dynamic>();
       _loading = false;
     });
   }
@@ -152,6 +155,36 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ],
           ),
           const SizedBox(height: 10),
+          if (_planner != null && _planner!['status'] == 'draft') ...[
+            ZenCard(
+              onTap: _openReview,
+              child: Row(
+                children: [
+                  Icon(Icons.auto_awesome, size: 20, color: p.accent),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Next week\x27s plan ready',
+                            style: AppType.rowTitle(p.textPrimary)),
+                        const SizedBox(height: 2),
+                        Text(
+                          _planSummary(),
+                          style: AppType.caption(p.textMuted, size: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text('Review',
+                      style: AppType.caption(p.accent, size: 11.5)),
+                  Icon(Icons.chevron_right_rounded,
+                      size: 18, color: p.accent),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           ZenCard(
             child: Column(
               children: [
@@ -221,7 +254,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final runs = _runsOn(iso);
     final mark = _markOn(iso);
     final events = _eventsOn(iso);
-    final planned = _scheduledFor(day).isNotEmpty;
+    final plannedRuns =
+        _sessionsOn(iso).any((s) => s['type'] == 'run');
+    final planned = _scheduledFor(day).isNotEmpty || plannedRuns;
     final ran = runs.isNotEmpty || mark?['ran'] == true;
     final isToday = iso == todayIso;
 
@@ -363,6 +398,175 @@ class _CalendarScreenState extends State<CalendarScreen> {
         ],
       );
 
+  String _planSummary() {
+    if (_planner == null) return '';
+    final plan = (_planner!['plan'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final days = (plan['days'] as List?) ?? const [];
+    var runs = 0;
+    var km = 0.0;
+    var cal = 0;
+    for (final d in days) {
+      if (d is! Map) continue;
+      for (final s in (d['sessions'] as List?) ?? const []) {
+        if (s is! Map) continue;
+        final t = s['type']?.toString();
+        if (t == 'run') {
+          runs++;
+          km += (s['distance_km'] as num?)?.toDouble() ?? 0;
+        } else if (t == 'calisthenics') {
+          cal++;
+        }
+      }
+    }
+    final src = _planner!['source']?.toString() ?? 'plan';
+    return '$runs runs (${km.toStringAsFixed(1)} km) · $cal calisthenics · $src';
+  }
+
+  Future<void> _openReview() async {
+    if (_planner == null) return;
+    final plan = (_planner!['plan'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final env = (_planner!['envelope'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final days = (plan['days'] as List?) ?? const [];
+    final action = await showBlurredSheet<String>(
+      context,
+      title: 'Next week · review',
+      builder: (ctx) {
+        final px = ctx.palette;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              plan['coach_summary']?.toString() ?? '',
+              style: AppType.body(px.textSecondary, size: 12.5),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final g in (plan['guardrails_applied'] as List?) ?? const [])
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: px.fill,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(g.toString(),
+                        style: AppType.caption(px.textMuted, size: 10)),
+                  ),
+                if (env['intensity_gate'] == 'easy_only')
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: px.highlight.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text('Pain guard · easy only',
+                        style: AppType.caption(px.highlight, size: 10)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 420),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final d in days)
+                    if (d is Map)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(d['date']?.toString() ?? '',
+                                style: AppType.label(px.textPrimary, size: 12)),
+                            for (final s in (d['sessions'] as List?) ?? const [])
+                              if (s is Map)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 3),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(_sessionIcon(s['type']?.toString()),
+                                          size: 14, color: px.textMuted),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          '${s['title']}'
+                                          '${s['distance_km'] != null ? ' · ${s['distance_km']} km' : ''}'
+                                          '${s['pace_band'] != null ? ' · ${s['pace_band']}' : ''}',
+                                          style: AppType.body(px.textSecondary,
+                                              size: 11.5),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                          ],
+                        ),
+                      ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop('dismiss'),
+                  child: const Text('Dismiss'),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop('regen'),
+                  child: const Text('Regenerate'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop('accept'),
+                  child: const Text('Accept week'),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+    final api = c.api;
+    if (api == null || action == null) return;
+    final dev = c.pairedMac ?? 'unknown';
+    if (action == 'accept') {
+      await api.plannerAccept(dev);
+    } else if (action == 'regen') {
+      await api.plannerGenerate(dev, force: true);
+    } else if (action == 'dismiss') {
+      await api.plannerDismiss(dev);
+    }
+    await _load();
+  }
+
+  IconData _sessionIcon(String? type) {
+    switch (type) {
+      case 'calisthenics':
+        return Icons.sports_gymnastics;
+      case 'mobility':
+        return Icons.self_improvement;
+      case 'stretch':
+        return Icons.accessibility_new;
+      case 'run':
+        return Icons.directions_run;
+      default:
+        return Icons.circle_outlined;
+    }
+  }
+
+  List<Map<String, dynamic>> _sessionsOn(String date) =>
+      _list('sessions').where((e) => e['date'] == date).toList();
+
   Future<void> _openDay(DateTime day, String iso) async {
     final runs = _runsOn(iso);
     final events = _eventsOn(iso);
@@ -450,6 +654,35 @@ class _CalendarScreenState extends State<CalendarScreen> {
                         Text(
                           _painLabel(e),
                           style: AppType.body(px.textPrimary, size: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                for (final s in _sessionsOn(iso))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(_sessionIcon(s['type']?.toString()),
+                            size: 16, color: px.accent),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${s['title']}'
+                                '${s['distance_km'] != null ? ' · ${s['distance_km']} km' : ''}'
+                                '${s['duration_min'] != null ? ' · ${s['duration_min']} min' : ''}',
+                                style: AppType.body(px.textPrimary, size: 13),
+                              ),
+                              if ((s['details']?.toString() ?? '').isNotEmpty)
+                                Text(s['details'].toString(),
+                                    style: AppType.caption(px.textMuted,
+                                        size: 10.5)),
+                            ],
+                          ),
                         ),
                       ],
                     ),

@@ -11,6 +11,7 @@ import 'design/blurred_sheet.dart';
 import 'design/zen_card.dart';
 import 'design/zen_segmented_control.dart';
 import 'diagnostics_screen.dart';
+import 'planner_prefs_screen.dart';
 import 'widgets/band_status_pill.dart';
 import 'widgets/dashboard_customizer.dart';
 
@@ -671,6 +672,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
         ),
+
+        // ── Weekly AI planner ──────────────────────────────────────────
+        ZenSectionHeader('Training'),
+        ZenCard(
+          padding: EdgeInsets.zero,
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => PlannerPrefsScreen(controller: c),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 16, 14),
+            child: Row(
+              children: [
+                Icon(Icons.auto_awesome_outlined, size: 18, color: p.textMuted),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Weekly AI planner',
+                          style: AppType.rowTitle(p.textSecondary)),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Sunday draft · guardrailed runs + skill strength',
+                        style: AppType.caption(p.textMuted, size: 11.5),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, size: 20, color: p.textMuted),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
 
         // ── Diagnostics ────────────────────────────────────────────────
         ZenSectionHeader('Diagnostics'),
