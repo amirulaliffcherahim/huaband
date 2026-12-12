@@ -205,7 +205,8 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                 const SizedBox(height: 14),
                 _splitsCard(p, sci.splits),
               ],
-              if (sci?.bandZones != null) ...[
+              if (sci?.bandZones != null &&
+                  (sci?.bandZones?.seconds.any((s) => s > 0) ?? false)) ...[
                 const SizedBox(height: 14),
                 _bandZonesCard(p, sci!.bandZones!),
               ],

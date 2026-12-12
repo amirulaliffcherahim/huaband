@@ -1,0 +1,468 @@
+import 'package:flutter/material.dart';
+
+import '../data/band_controller.dart';
+import 'design/app_colors.dart';
+import 'design/app_typography.dart';
+import 'design/blurred_sheet.dart';
+import 'design/zen_card.dart';
+import 'run_detail_screen.dart';
+
+/// Month calendar of training: runs (detected), manual run marks, planned
+/// sessions, race events and notes. All data comes from hua-node.
+class CalendarScreen extends StatefulWidget {
+  final BandController controller;
+  const CalendarScreen({super.key, required this.controller});
+
+  @override
+  State<CalendarScreen> createState() => _CalendarScreenState();
+}
+
+class _CalendarScreenState extends State<CalendarScreen> {
+  late DateTime _month; // first day of the visible month
+  Map<String, dynamic>? _data;
+  String _device = '';
+  bool _loading = true;
+
+  BandController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _month = DateTime(now.year, now.month);
+    _load();
+  }
+
+  String _iso(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> _load() async {
+    final api = c.api;
+    if (api == null) {
+      setState(() => _loading = false);
+      return;
+    }
+    final first = DateTime(_month.year, _month.month, 1);
+    final last = DateTime(_month.year, _month.month + 1, 0);
+    setState(() => _loading = true);
+    _device = c.pairedMac ?? _device;
+    final data = await api.calendar(
+      _device,
+      from: _iso(first),
+      to: _iso(last),
+    );
+    if (!mounted) return;
+    setState(() {
+      _data = data;
+      _loading = false;
+    });
+  }
+
+  List<Map<String, dynamic>> _list(String key) => [
+        for (final v in (_data?[key] as List?) ?? const [])
+          if (v is Map) v.cast<String, dynamic>(),
+      ];
+
+  List<Map<String, dynamic>> _runsOn(String date) =>
+      _list('runs').where((r) => r['date'] == date).toList();
+
+  Map<String, dynamic>? _markOn(String date) {
+    for (final m in _list('marks')) {
+      if (m['date'] == date) return m;
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> _eventsOn(String date) =>
+      _list('events').where((e) => e['date'] == date).toList();
+
+  List<Map<String, dynamic>> _scheduledFor(DateTime day) {
+    // repeat is a Mon..Sun bitfield (bit 0 = Monday).
+    final bit = 1 << (day.weekday - 1);
+    return _list('schedules')
+        .where((s) => s['enabled'] != false)
+        .where((s) => ((s['repeat'] as num?)?.toInt() ?? 0) & bit != 0)
+        .toList();
+  }
+
+  void _shiftMonth(int delta) {
+    setState(() => _month = DateTime(_month.year, _month.month + delta));
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // The band MAC arrives after bonding/auto-connect; without it the server
+    // has no device bucket and every day looks empty.
+    final dev = c.pairedMac ?? '';
+    if (dev.isNotEmpty && dev != _device) {
+      _device = dev;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    }
+    final p = context.palette;
+    final first = DateTime(_month.year, _month.month, 1);
+    final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
+    final leading = first.weekday - 1; // Monday-first grid
+    final today = DateTime.now();
+    final todayIso = _iso(today);
+    final monthLabel = '${_monthNames[_month.month - 1]} ${_month.year}';
+
+    return RefreshIndicator(
+      color: p.accent,
+      onRefresh: _load,
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(16, 8, 16,
+            96 + MediaQuery.paddingOf(context).bottom),
+        children: [
+          ZenHeader(
+            'Calendar',
+            subtitle: 'Runs, plans, races and notes',
+            actions: [
+              IconButton(
+                onPressed: () => _shiftMonth(-1),
+                icon: const Icon(Icons.chevron_left_rounded),
+              ),
+              IconButton(
+                onPressed: () => _shiftMonth(1),
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Text(monthLabel, style: AppType.cardTitle(p.textPrimary)),
+              const Spacer(),
+              if (_loading)
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: p.accent),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ZenCard(
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    for (final d in const ['M', 'T', 'W', 'T', 'F', 'S', 'S'])
+                      Expanded(
+                        child: Center(
+                          child: Text(d,
+                              style:
+                                  AppType.caption(p.textMuted, size: 11)),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                for (var week = 0;
+                    week * 7 < leading + daysInMonth;
+                    week++)
+                  Row(
+                    children: [
+                      for (var slot = 0; slot < 7; slot++)
+                        Expanded(
+                          child: _dayCell(
+                            p,
+                            dayNumber: week * 7 + slot - leading + 1,
+                            daysInMonth: daysInMonth,
+                            todayIso: todayIso,
+                          ),
+                        ),
+                    ],
+                  ),
+                const SizedBox(height: 8),
+                _legend(p),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          _monthSummary(p),
+        ],
+      ),
+    );
+  }
+
+  Widget _dayCell(
+    AppPalette p, {
+    required int dayNumber,
+    required int daysInMonth,
+    required String todayIso,
+  }) {
+    if (dayNumber < 1 || dayNumber > daysInMonth) {
+      return const SizedBox(height: 46);
+    }
+    final day = DateTime(_month.year, _month.month, dayNumber);
+    final iso = _iso(day);
+    final runs = _runsOn(iso);
+    final mark = _markOn(iso);
+    final events = _eventsOn(iso);
+    final planned = _scheduledFor(day).isNotEmpty;
+    final ran = runs.isNotEmpty || mark?['ran'] == true;
+    final isToday = iso == todayIso;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => _openDay(day, iso),
+      child: Container(
+        height: 46,
+        margin: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          color: isToday ? p.accent.withValues(alpha: 0.12) : null,
+          borderRadius: BorderRadius.circular(10),
+          border: isToday
+              ? Border.all(color: p.accent.withValues(alpha: 0.55))
+              : null,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text('$dayNumber',
+                style: AppType.numeric(
+                    ran ? p.textPrimary : p.textMuted,
+                    size: 12.5,
+                    weight: ran ? 700 : 500)),
+            const SizedBox(height: 3),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (ran) _dot(p.chartGood),
+                if (planned) _dot(p.accent),
+                if (events.isNotEmpty) _dot(p.chartWarn),
+                if (mark?['note'] != null &&
+                    (mark!['note'] as String).isNotEmpty)
+                  _dot(p.textMuted),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dot(Color color) => Container(
+        width: 5,
+        height: 5,
+        margin: const EdgeInsets.symmetric(horizontal: 1.2),
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      );
+
+  Widget _legend(AppPalette p) => Wrap(
+        spacing: 12,
+        runSpacing: 4,
+        children: [
+          _legendItem(p, p.chartGood, 'Ran'),
+          _legendItem(p, p.accent, 'Planned'),
+          _legendItem(p, p.chartWarn, 'Event'),
+          _legendItem(p, p.textMuted, 'Note'),
+        ],
+      );
+
+  Widget _legendItem(AppPalette p, Color color, String label) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _dot(color),
+          const SizedBox(width: 4),
+          Text(label, style: AppType.caption(p.textMuted, size: 10.5)),
+        ],
+      );
+
+  Widget _monthSummary(AppPalette p) {
+    final runs = _list('runs');
+    final km = runs.fold<double>(
+        0, (a, r) => a + ((r['distance_m'] as num?)?.toDouble() ?? 0));
+    final seconds = runs.fold<int>(
+        0, (a, r) => a + ((r['moving_s'] as num?)?.toInt() ?? 0));
+    return ZenCard(
+      child: Row(
+        children: [
+          Expanded(
+            child: _stat(p, '${runs.length}', 'runs'),
+          ),
+          Expanded(
+            child: _stat(p, '${(km / 1000).toStringAsFixed(1)} km', 'distance'),
+          ),
+          Expanded(
+            child: _stat(
+                p, '${seconds ~/ 3600}h${(seconds % 3600) ~/ 60}m', 'time'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stat(AppPalette p, String value, String label) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(value,
+              style: AppType.numeric(p.textPrimary, size: 18, weight: 720)),
+          Text(label, style: AppType.caption(p.textMuted, size: 11)),
+        ],
+      );
+
+  Future<void> _openDay(DateTime day, String iso) async {
+    final runs = _runsOn(iso);
+    final events = _eventsOn(iso);
+    final scheduled = _scheduledFor(day);
+    final mark = _markOn(iso);
+    final noteCtrl = TextEditingController(
+        text: (mark?['note'] as String?) ?? '');
+    var ran = runs.isNotEmpty || mark?['ran'] == true;
+    final autoRan = runs.isNotEmpty;
+
+    final saved = await showBlurredSheet<bool>(
+      context,
+      title: '${_dayNames[day.weekday - 1]}, ${day.day} ${_monthNames[day.month - 1]}',
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheet) {
+            final px = ctx.palette;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final r in runs)
+                  InkWell(
+                    onTap: () {
+                      Navigator.of(ctx).pop(false);
+                      Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => RunDetailScreen(
+                          controller: c,
+                          canonicalId: r['id'].toString(),
+                          title: r['title']?.toString() ?? 'Run',
+                          subtitle: '${(((r['distance_m'] as num?) ?? 0) / 1000).toStringAsFixed(2)} km',
+                          distanceM:
+                              (r['distance_m'] as num?)?.toDouble(),
+                          movingS: (r['moving_s'] as num?)?.toInt(),
+                        ),
+                      ));
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          Icon(Icons.directions_run_rounded,
+                              size: 16, color: px.chartGood),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${r['title']} · ${(((r['distance_m'] as num?) ?? 0) / 1000).toStringAsFixed(2)} km',
+                              style:
+                                  AppType.body(px.textPrimary, size: 13),
+                            ),
+                          ),
+                          Text('${r['source']}',
+                              style:
+                                  AppType.caption(px.textMuted, size: 10)),
+                          const Icon(Icons.chevron_right_rounded, size: 16),
+                        ],
+                      ),
+                    ),
+                  ),
+                for (final e in events)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        Icon(Icons.flag_rounded,
+                            size: 16, color: px.chartWarn),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${e['name']} · ${e['distanceKm']} km',
+                            style: AppType.body(px.textPrimary, size: 13),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                for (final s in scheduled)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        Icon(Icons.event_available_rounded,
+                            size: 16, color: px.accent),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${s['name']} ${((s['hour'] as num?) ?? 7).toString().padLeft(2, '0')}:${((s['minute'] as num?) ?? 0).toString().padLeft(2, '0')}',
+                          style: AppType.body(px.textPrimary, size: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: ran,
+                  title: Text('Ran this day',
+                      style: AppType.body(px.textPrimary, size: 13.5)),
+                  subtitle: Text(
+                    autoRan
+                        ? 'Detected from hua-node (band/Strava). Toggle to override.'
+                        : 'Manual mark',
+                    style: AppType.caption(px.textMuted, size: 10.5),
+                  ),
+                  onChanged: (v) => setSheet(() => ran = v),
+                ),
+                const SizedBox(height: 4),
+                TextField(
+                  controller: noteCtrl,
+                  maxLines: 3,
+                  style: AppType.body(px.textPrimary, size: 13),
+                  decoration: InputDecoration(
+                    hintText: 'Note for this day',
+                    hintStyle: AppType.body(px.textMuted, size: 13),
+                    filled: true,
+                    fillColor: px.fill,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(ctx).pop(false),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (saved == true) {
+      final ok = await c.markCalendarDay(iso,
+          ran: ran, note: noteCtrl.text.trim());
+      if (ok) await _load();
+      if (mounted && ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Saved $iso')),
+        );
+      }
+    }
+    noteCtrl.dispose();
+  }
+}
+
+const _monthNames = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+const _dayNames = [
+  'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
+];

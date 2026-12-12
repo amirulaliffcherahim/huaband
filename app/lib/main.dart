@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'data/band_controller.dart';
 import 'data/dashboard_prefs.dart';
 import 'ui/connection_screen.dart';
+import 'ui/calendar_screen.dart';
 import 'ui/dashboard_screen.dart';
 import 'ui/custom_dashboard_screen.dart';
 import 'ui/settings_screen.dart';
@@ -139,7 +140,8 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   // Dashboard is the focal home tab, anchored in the middle.
-  static const _centerIndex = 2;
+  // Activity, Calendar, Data, Dashboard, Settings; Dashboard stays centre.
+  static const _centerIndex = 3;
   int _tabIndex = _centerIndex;
 
   BandController get _controller => widget.controller;
@@ -190,6 +192,7 @@ class _HomeShellState extends State<HomeShell> {
             controller: _controller,
             onOpenConnection: openConnection,
           ),
+          CalendarScreen(controller: _controller),
           DashboardScreen(
             controller: _controller,
             onOpenConnection: openConnection,
@@ -241,6 +244,11 @@ class _HomeShellState extends State<HomeShell> {
                           label: 'Activity',
                           icon: Icons.directions_run_outlined,
                           activeIcon: Icons.directions_run,
+                        ),
+                        (
+                          label: 'Calendar',
+                          icon: Icons.calendar_month_outlined,
+                          activeIcon: Icons.calendar_month,
                         ),
                         (
                           label: 'Data',

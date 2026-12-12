@@ -2299,6 +2299,18 @@ class BandController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Calendar day mark -> hua-node (manual ran flag + note).
+  Future<bool> markCalendarDay(
+    String date, {
+    bool? ran,
+    String? note,
+  }) async {
+    final a = api;
+    if (a == null) return false;
+    return a.markCalendarDay(pairedMac ?? 'unknown',
+        date: date, ran: ran, note: note);
+  }
+
   Future<void> setOverviewFilter({
     String? granularity,
     String? range,

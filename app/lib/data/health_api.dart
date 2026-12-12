@@ -654,6 +654,34 @@ class HealthApi {
     return _request('GET', _uri('/api/analytics/percentiles', {'device': device}));
   }
 
+  /// Calendar month: runs, manual marks, events, plans and schedules.
+  Future<Map<String, dynamic>?> calendar(
+    String device, {
+    required String from,
+    required String to,
+  }) async {
+    return _request(
+      'GET',
+      _uri('/api/calendar', {'device': device, 'from': from, 'to': to}),
+    );
+  }
+
+  /// Mark a day as run (or explicitly not run) and/or attach a note.
+  Future<bool> markCalendarDay(
+    String device, {
+    required String date,
+    bool? ran,
+    String? note,
+  }) async {
+    final out = await _request('POST', _uri('/api/calendar/mark'), body: {
+      'device': device,
+      'date': date,
+      'ran': ran,
+      'note': note,
+    });
+    return out != null;
+  }
+
   Future<RiskSnapshot?> risk(String device) async {
     final m = await _request('GET', _uri('/api/analytics/risk', {'device': device}));
     if (m == null) return null;
