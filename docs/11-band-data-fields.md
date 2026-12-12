@@ -80,12 +80,14 @@ strideMm   = stepLength_raw ?? round(speedMps / (cadenceSpm / 60) * 1000)
 
 ## `2C` PDR file
 
-`<number>_pdr.bin` downloads 16 352 bytes for the Dec 11 run: a 32-byte header
-(`00 00 00 00 00 00 45 78 00 01 00 07 00 02 …`) followed by timestamped,
-6-byte records. Not decoded yet; kept as the next lead for per-step data
-(altitude/heading). Nothing in the app depends on it.
-
-## What the band does **not** provide (verified, not assumed)
+`<number>_pdr.bin` downloads 16 352 bytes for both runs: a 32-byte header
+(`00 00 00 00 00 00 3f c0 | 00 01 | 00 07 | 00 02 …`; the u16 at offset 6 is
+16 320 for the Dec 8 run), then 6-byte records. The first u32 of the body is
+the workout start epoch (+1 s), and the record count matches the run duration
+at ~1 Hz (2 720 records / 2 594 s), so this is a per-second dead-reckoning
+stream. Individual record semantics are **not** decoded; nothing in the app
+reads it. Skipping it is why no fake stride/altitude ever appeared.
+ **not** provide (verified, not assumed)
 
 - Elevation/altitude for these runs (`17/0A` bit 5 clear, `17/08` `0x0B` absent).
 - Landing percentages and eversion: fields exist but are always zero.
