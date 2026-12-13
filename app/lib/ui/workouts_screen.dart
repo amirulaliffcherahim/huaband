@@ -2437,6 +2437,12 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
 
   Widget _archiveRow(
       BuildContext context, AppPalette p, ServerWorkout w) {
+    // Band workouts arrive as lowercase type names ("run"); match the
+    // title-cased Strava labels instead of mixing cases in one list.
+    final rawTitle = w.title.trim();
+    final title = rawTitle.toLowerCase() == 'run' || rawTitle.isEmpty
+        ? 'Outdoor run'
+        : rawTitle[0].toUpperCase() + rawTitle.substring(1);
     final km = (w.distanceM / 1000).toStringAsFixed(2);
     final srcLabel = switch (w.source) {
       'band' => 'Band',
@@ -2450,7 +2456,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
             builder: (_) => RunDetailScreen(
               controller: c,
               canonicalId: w.canonicalId,
-              title: w.title,
+              title: title,
               subtitle: '${w.date} · ${(w.distanceM / 1000).toStringAsFixed(2)} km',
               bandNumber: w.bandNumber,
               distanceM: w.distanceM.toDouble(),
@@ -2484,7 +2490,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(w.title,
+                  Text(title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppType.rowTitle(p.textPrimary)),

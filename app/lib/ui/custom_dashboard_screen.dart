@@ -629,7 +629,10 @@ class _Card extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              controller.pairedName ?? 'No band',
+              (controller.pairedName ?? 'No band')
+                  .replaceFirst(RegExp(r'^HUAWEI\s+', caseSensitive: false), '')
+                  .replaceFirst(RegExp(r'-[0-9A-Fa-f]{3}$'), '')
+                  .trim(),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: AppType.rowTitle(p.textPrimary),

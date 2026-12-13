@@ -110,6 +110,11 @@ class BandController extends ChangeNotifier {
   int analyticsDays = 30;
   HealthApi? _api;
 
+  /// One device id for every server call. Missing pair must not mean
+  /// three different fallbacks ('', 'default', 'unknown').
+  String get serverDevice =>
+      (pairedMac?.isNotEmpty ?? false) ? pairedMac! : 'default';
+
   HealthApi? get api {
     if (serverUrl.trim().isEmpty) return null;
     return _api ??= HealthApi(baseUrl: serverUrl, token: serverToken);

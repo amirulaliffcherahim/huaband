@@ -47,7 +47,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final first = DateTime(_month.year, _month.month, 1);
     final last = DateTime(_month.year, _month.month + 1, 0);
     setState(() => _loading = true);
-    _device = c.pairedMac ?? _device;
+    _device = c.serverDevice;
     final data = await api.calendar(
       _device,
       from: _iso(first),
@@ -108,7 +108,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   Widget build(BuildContext context) {
     // The band MAC arrives after bonding/auto-connect; without it the server
     // has no device bucket and every day looks empty.
-    final dev = c.pairedMac ?? '';
+    final dev = c.serverDevice;
     if (dev.isNotEmpty && dev != _device) {
       _device = dev;
       WidgetsBinding.instance.addPostFrameCallback((_) => _load());
@@ -538,7 +538,7 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
     );
     final api = c.api;
     if (api == null || action == null) return;
-    final dev = c.pairedMac ?? 'unknown';
+    final dev = c.serverDevice;
     if (action == 'accept') {
       await api.plannerAccept(dev);
     } else if (action == 'regen') {
@@ -678,7 +678,7 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
                             final api = c.api;
                             if (api == null) return;
                             await api.plannerSessionDone(
-                              c.pairedMac ?? 'unknown',
+                              c.serverDevice,
                               date: iso,
                               title: s['title'].toString(),
                               done: v ?? false,

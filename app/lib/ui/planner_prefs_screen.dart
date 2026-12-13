@@ -39,7 +39,7 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
   Future<void> _load() async {
     final api = c.api;
     if (api == null) return;
-    final out = await api.plannerPrefs(c.pairedMac ?? 'unknown');
+    final out = await api.plannerPrefs(c.serverDevice);
     if (!mounted) return;
     setState(() {
       if (out?['prefs'] is Map) {
@@ -53,7 +53,7 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
     final api = c.api;
     if (api == null) return;
     setState(() => _busy = true);
-    final ok = await api.plannerSavePrefs(c.pairedMac ?? 'unknown', _prefs);
+    final ok = await api.plannerSavePrefs(c.serverDevice, _prefs);
     if (!mounted) return;
     setState(() => _busy = false);
     ScaffoldMessenger.of(context).showSnackBar(
@@ -65,8 +65,8 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
     final api = c.api;
     if (api == null) return;
     setState(() => _busy = true);
-    await api.plannerSavePrefs(c.pairedMac ?? 'unknown', _prefs);
-    final out = await api.plannerGenerate(c.pairedMac ?? 'unknown', force: true);
+    await api.plannerSavePrefs(c.serverDevice, _prefs);
+    final out = await api.plannerGenerate(c.serverDevice, force: true);
     if (!mounted) return;
     setState(() => _busy = false);
     final rec = (out?['plan'] as Map?)?.cast<String, dynamic>();
