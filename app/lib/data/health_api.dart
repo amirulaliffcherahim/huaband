@@ -15,7 +15,7 @@ class HealthApi {
   HealthApi({
     required this.baseUrl,
     this.token = '',
-    this.timeout = const Duration(seconds: 4),
+    this.timeout = const Duration(seconds: 8),
   });
 
   bool get enabled => baseUrl.trim().isNotEmpty;
