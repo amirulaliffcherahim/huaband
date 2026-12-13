@@ -174,6 +174,43 @@ void main() {
       expect(i1f03, greaterThan(i0404), reason: 'ephemeris offer last');
     });
 
+    test('the band-initiated flow also carries the coarse hint', () async {
+      final b = build(
+        coarseFix: () async => (
+          fix: CoarseFix(lat: 3.1, lon: 101.7, unixS: 1765623600),
+          error: null,
+        ),
+      );
+      // 1F/01: the band asks whether we have ephemeris.
+      await b.manager.handle(packet(
+        EphemerisService.id,
+        EphemerisRequest.cmdId,
+        HuaweiTlv()
+          ..putTlv(0x81, HuaweiTlv()..putByte(0x02, 0x01)..putInt(0x03, 1797174087)),
+      ));
+      // 1F/02: it names HW_AGNSS.
+      await b.manager.handle(packet(
+        EphemerisService.id,
+        EphemerisDataRequest.cmdId,
+        ephemerisWant('higeo/v1/gnssinfo?type=0x0004/HW_AGNSS'),
+      ));
+      final firstHint = b.transport.services.indexOf('18/7');
+      final offer = b.transport.services.indexOf('1f/3');
+      expect(firstHint, greaterThanOrEqualTo(0), reason: 'hint before 1F/03');
+      expect(offer, greaterThan(firstHint));
+
+      // 1C/06 status=1: transfer accepted, push the hint again for the search.
+      await b.manager.handle(packet(
+        GpsFileService.id,
+        GpsFileCompleteRequest.cmdId,
+        HuaweiTlv()..putByte(0x01, 0x01),
+      ));
+      final hints = b.transport.services.where((s) => s == '18/7').length;
+      expect(hints, 2, reason: 'hint before the offer and after the ACK');
+      expect(b.manager.receipt!.coarseSent, isTrue);
+      expect(b.manager.receipt!.acked, isTrue);
+    });
+
     test('a missing phone fix is reported, not silently skipped', () async {
       final b = build(
         coarseFix: () async =>
