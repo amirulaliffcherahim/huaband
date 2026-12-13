@@ -45,7 +45,7 @@ class AppCopy {
 
   // Planner
   String planSource(String source) {
-    if (source == 'deepseek-flash') return 'AI plan · DeepSeek';
+    if (source == 'deepseek' || source == 'deepseek-flash') return 'AI plan · DeepSeek';
     return call('Guardrail plan', 'Smart safety plan');
   }
 
