@@ -656,7 +656,11 @@ class HealthApi {
 
   /// Fitness percentiles (VO2max, BMI, race speeds) from server reference tables.
   Future<Map<String, dynamic>?> percentiles(String device) async {
-    return _request('GET', _uri('/api/analytics/percentiles', {'device': device}));
+    return _request(
+      'GET',
+      _uri('/api/analytics/percentiles', {'device': device}),
+      timeoutOverride: const Duration(seconds: 20),
+    );
   }
 
   /// Calendar month: runs, manual marks, events, plans and schedules.
