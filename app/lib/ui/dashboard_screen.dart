@@ -379,7 +379,9 @@ class DashboardScreen extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    ZenPmcChart(series: controller.pmcSnapshot!.series),
+                    ZenPmcChart(
+                        series: controller.pmcSnapshot!.series,
+                        simple: controller.simpleMode),
                   ],
                 ),
               ),
@@ -400,7 +402,9 @@ class DashboardScreen extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    ZenCorridorChart(series: controller.pmcSnapshot!.series),
+                    ZenCorridorChart(
+                        series: controller.pmcSnapshot!.series,
+                        simple: controller.simpleMode),
                   ],
                 ),
               ),

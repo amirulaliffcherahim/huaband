@@ -103,6 +103,29 @@ Future<BandController> _controller({required bool simple}) async {
   await c.ready;
   c.simpleMode = simple;
   c.healthAnalytics = _analytics();
+  c.pmcSnapshot = PmcSnapshot(
+    runCtl: 33,
+    runAtl: 21,
+    runTsb: 12,
+    series: [
+      for (var i = 0; i < 5; i++)
+        {
+          'date': '2026-12-0${i + 1}',
+          'pmc': {
+            'run_ctl': 30.0 + i,
+            'run_atl': 20.0 + i,
+            'run_tsb': 10.0 - i,
+          },
+          'readiness': {'score': 70 + i},
+          'fitness': {'effective_vo2max_30d': 27.3 + i * 0.2},
+          'recovery': {
+            'nocturnal_rhr_bpm': 52.0 + i * 0.5,
+            'rhr_60d_mean': 53.0,
+            'rhr_60d_sd': 2.0,
+          },
+        },
+    ],
+  );
   return c;
 }
 
@@ -149,6 +172,9 @@ void main() {
     expect(find.text('Fatigue'), findsWidgets);
     expect(find.text('Fitness'), findsWidgets);
     expect(find.text('Freshness'), findsWidgets);
+    // PMC + corridor charts are the jargon hotspots; both must be plain.
+    expect(find.text('Running level history'), findsOneWidget);
+    expect(find.textContaining('Typical'), findsWidgets);
   });
 
   testWidgets('Data -> Performance keeps the technical names in Complete mode',

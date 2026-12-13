@@ -1367,11 +1367,14 @@ class _RunScrubPainter extends CustomPainter {
 class ZenPmcChart extends StatefulWidget {
   final List<Map<String, dynamic>> series;
   final double height;
+  /// Simple mode: plain-language legend (Fitness / Fatigue / Freshness).
+  final bool simple;
 
   const ZenPmcChart({
     super.key,
     required this.series,
     this.height = 205,
+    this.simple = false,
   });
 
   @override
@@ -1439,11 +1442,11 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
       children: [
         Row(
           children: [
-            _dot(p.chartPace, 'CTL'),
+            _dot(p.chartPace, widget.simple ? 'Fitness' : 'CTL'),
             const SizedBox(width: 10),
-            _dot(p.chartHr, 'ATL'),
+            _dot(p.chartHr, widget.simple ? 'Fatigue' : 'ATL'),
             const SizedBox(width: 10),
-            _dot(p.chartGood, 'TSB'),
+            _dot(p.chartGood, widget.simple ? 'Freshness' : 'TSB'),
             const Spacer(),
             ValueListenableBuilder<int?>(
               valueListenable: _activeIdx,
@@ -1457,9 +1460,13 @@ class _ZenPmcChartState extends State<ZenPmcChart> {
                       style: AppType.caption(p.textMuted, size: 10.5));
                 }
                 return Text(
-                  '${sel['date']} · CTL ${(selPmc['run_ctl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
-                  'ATL ${(selPmc['run_atl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
-                  'TSB ${(selPmc['run_tsb'] as num?)?.toStringAsFixed(1) ?? '—'}',
+                  widget.simple
+                      ? '${sel['date']} · Fitness ${(selPmc['run_ctl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
+                          'Fatigue ${(selPmc['run_atl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
+                          'Freshness ${(selPmc['run_tsb'] as num?)?.toStringAsFixed(1) ?? '—'}'
+                      : '${sel['date']} · CTL ${(selPmc['run_ctl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
+                          'ATL ${(selPmc['run_atl'] as num?)?.toStringAsFixed(1) ?? '—'} · '
+                          'TSB ${(selPmc['run_tsb'] as num?)?.toStringAsFixed(1) ?? '—'}',
                   style: AppType.numeric(
                     idx != null ? p.textPrimary : p.textSecondary,
                     size: 10.5,
@@ -1795,11 +1802,14 @@ class _PmcPainter extends CustomPainter {
 class ZenCorridorChart extends StatefulWidget {
   final List<Map<String, dynamic>> series;
   final double height;
+  /// Simple mode: hide the SWC acronym.
+  final bool simple;
 
   const ZenCorridorChart({
     super.key,
     required this.series,
     this.height = 148,
+    this.simple = false,
   });
 
   @override
@@ -1834,7 +1844,9 @@ class _ZenCorridorChartState extends State<ZenCorridorChart> {
         child: Align(
           alignment: Alignment.centerLeft,
           child: Text(
-            'Building 60-day nocturnal RHR SWC baseline (${pts.length}/3 nights worn).',
+            widget.simple
+                ? 'Still learning your normal night heart rate (${pts.length}/3 nights worn).'
+                : 'Building 60-day nocturnal RHR SWC baseline (${pts.length}/3 nights worn).',
             style: AppType.caption(p.textMuted, size: 12),
           ),
         ),
@@ -1912,7 +1924,7 @@ class _ZenCorridorChartState extends State<ZenCorridorChart> {
             const Spacer(),
             if (sel.mean != null)
               Text(
-                'SWC ${sel.mean!.toStringAsFixed(1)} ± ${(sel.sd ?? 1.5).toStringAsFixed(1)}',
+                '${widget.simple ? 'Typical' : 'SWC'} ${sel.mean!.toStringAsFixed(1)} ± ${(sel.sd ?? 1.5).toStringAsFixed(1)}',
                 style: AppType.numeric(p.textMuted, size: 10.5, weight: 560),
               ),
           ],
