@@ -1225,15 +1225,15 @@ class _PhysiologyCard extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                    child: ZenStat('${form.atl}', 'ATL 7d',
+                    child: ZenStat('${form.atl}', controller.label('ATL 7d', 'Fatigue'),
                         align: CrossAxisAlignment.start)),
                 Expanded(
-                    child: ZenStat('${form.ctl}', 'CTL 28d',
+                    child: ZenStat('${form.ctl}', controller.label('CTL 28d', 'Fitness'),
                         align: CrossAxisAlignment.start)),
                 Expanded(
                   child: ZenStat(
                     '${form.tsb}',
-                    'TSB',
+                    controller.label('TSB', 'Freshness'),
                     align: CrossAxisAlignment.start,
                     valueColor: fatigued ? p.highlight : p.textPrimary,
                   ),
@@ -1618,7 +1618,7 @@ class _PredictionsCard extends StatelessWidget {
               Expanded(
                 child: _tile(
                   context,
-                  'VDOT',
+                  controller.label('VDOT', 'Running level'),
                   form.vdot != null ? form.vdot!.toStringAsFixed(1) : '—',
                 ),
               ),

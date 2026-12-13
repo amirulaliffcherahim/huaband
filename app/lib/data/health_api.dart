@@ -36,19 +36,24 @@ class HealthApi {
     String method,
     Uri uri, {
     Object? body,
+    Duration? timeoutOverride,
   }) async {
     if (!enabled) return null;
-    final client = HttpClient()..connectionTimeout = timeout;
+    final client = HttpClient()
+      ..connectionTimeout = timeoutOverride ?? timeout;
     try {
-      final req = await client.openUrl(method, uri).timeout(timeout);
+      final req = await client
+          .openUrl(method, uri)
+          .timeout(timeoutOverride ?? timeout);
       _headers.forEach(req.headers.set);
       if (body != null) {
         final bytes = utf8.encode(jsonEncode(body));
         req.headers.contentLength = bytes.length;
         req.add(bytes);
       }
-      final res = await req.close().timeout(timeout);
-      final text = await res.transform(utf8.decoder).join().timeout(timeout);
+      final res = await req.close().timeout(timeoutOverride ?? timeout);
+      final text =
+          await res.transform(utf8.decoder).join().timeout(timeoutOverride ?? timeout);
       if (res.statusCode < 200 || res.statusCode >= 300) return null;
       if (text.isEmpty) return <String, dynamic>{};
       final decoded = jsonDecode(text);
@@ -698,10 +703,12 @@ class HealthApi {
 
   Future<Map<String, dynamic>?> plannerGenerate(String device,
       {bool force = false}) async {
-    return await _request('POST', _uri('/api/planner/generate'), body: {
-      'device': device,
-      'force': force,
-    });
+    return await _request(
+      'POST',
+      _uri('/api/planner/generate'),
+      body: {'device': device, 'force': force},
+      timeoutOverride: const Duration(seconds: 60),
+    );
   }
 
   Future<bool> plannerSessionDone(
