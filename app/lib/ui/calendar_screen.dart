@@ -424,7 +424,8 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
       }
     }
     final src = _planner!['source']?.toString() ?? 'plan';
-    return '$runs runs (${km.toStringAsFixed(1)} km) · $cal calisthenics · $src';
+    return '$runs runs (${km.toStringAsFixed(1)} km) · $cal calisthenics · '
+        '${AppCopy(c.simpleMode).planSource(src)}';
   }
 
   Future<void> _openReview() async {

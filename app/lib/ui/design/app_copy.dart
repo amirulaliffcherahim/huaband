@@ -93,6 +93,13 @@ class AppCopy {
     return '${days[d.weekday - 1]}, ${months[d.month - 1]} ${d.day}';
   }
 
+  /// "Dec 7" — compact axis label shared by the charts.
+  static String shortDate(String iso) {
+    final d = DateTime.tryParse(iso);
+    if (d == null) return iso;
+    return '${months[d.month - 1]} ${d.day}';
+  }
+
   /// Bar widths for band zone rows. <Z1 and Z1..Z5 share one denominator so
   /// 9m can never render as wide as 34m.
   static List<double> zoneFractions(int belowZ1S, List<int> seconds) {

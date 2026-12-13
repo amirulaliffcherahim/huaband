@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../data/health_api.dart';
 import 'app_colors.dart';
+import 'app_copy.dart';
 import 'app_typography.dart';
 import 'zen_card.dart';
 
@@ -1927,10 +1928,7 @@ class _ZenCorridorChartState extends State<ZenCorridorChart> {
                 ? math.min(4096.0, domainDays * dayPx)
                 : availW;
 
-            String shortDate(String ymd) {
-              final parts = ymd.split('-');
-              return parts.length == 3 ? '${parts[1]}/${parts[2]}' : ymd;
-            }
+            String shortDate(String ymd) => AppCopy.shortDate(ymd);
 
             final xLabels = <String>[for (final pt in pts) shortDate(pt.date)];
 
@@ -1980,7 +1978,11 @@ class _ZenCorridorChartState extends State<ZenCorridorChart> {
                       children: [
                         for (var i = 0; i < xLabels.length; i++)
                           Positioned(
-                            left: xForSlot(offsetIdx[i]) - 20,
+                            // Keep the first/last label inside the canvas: a
+                            // 40dp box centred on the edge point clipped to
+                            // "2/07" and "12/1".
+                            left: (xForSlot(offsetIdx[i]) - 20)
+                                .clamp(0.0, math.max(0.0, canvasW - 40)),
                             width: 40,
                             top: 0,
                             child: Text(
