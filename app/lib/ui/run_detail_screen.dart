@@ -73,14 +73,29 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
   Future<void> _upload() async {
     setState(() => _busy = true);
     final fit = await c.prepareWorkoutFit(widget.canonicalId);
+    final meta = await c.api?.fetchFitMeta(widget.canonicalId);
     if (!mounted) return;
     setState(() => _busy = false);
     if (fit == null) {
+      final reason = c.api?.lastError ?? 'server .fit unavailable';
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Server .fit unavailable for this run')),
+        SnackBar(content: Text('FIT failed · $reason')),
       );
       return;
     }
+    final bytes = meta?['bytes'];
+    final gps = meta?['gps_pts'];
+    final hr = meta?['hr_pts'];
+    final avgHr = meta?['avg_hr'];
+    final cad = meta?['avg_cadence_spm'];
+    final receipt = BytesFormat.kb(bytes) +
+        (gps == 0 ? ' · HR only (0 GPS pts)' : ' · $gps GPS pts') +
+        (hr != null ? ' · $hr HR pts' : '') +
+        (avgHr != null ? ' · Avg $avgHr bpm' : '') +
+        (cad != null ? ' · $cad spm' : '');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('FIT ready · $receipt')),
+    );
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => StravaWebUploadScreen(
         fitPath: fit.path,
@@ -624,5 +639,13 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
         ],
       ),
     );
+  }
+}
+
+class BytesFormat {
+  static String kb(Object? bytes) {
+    final n = (bytes as num?)?.toDouble();
+    if (n == null || n <= 0) return 'size unknown';
+    return '${(n / 1024).toStringAsFixed(1)} KB';
   }
 }

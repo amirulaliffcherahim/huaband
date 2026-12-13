@@ -9,6 +9,8 @@ import 'package:huawei_protocol/huawei_protocol.dart';
 ///
 /// The band's data lives on the server; the app only holds the current session
 class HealthApi {
+  /// Last non-2xx / transport failure, for the compact error banners.
+  String? lastError;
   final String baseUrl;
   final String token;
   final Duration timeout;
@@ -55,7 +57,10 @@ class HealthApi {
       final res = await req.close().timeout(timeoutOverride ?? timeout);
       final text =
           await res.transform(utf8.decoder).join().timeout(timeoutOverride ?? timeout);
-      if (res.statusCode < 200 || res.statusCode >= 300) return null;
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        lastError = '${uri.path} failed (HTTP ${res.statusCode})';
+        return null;
+      }
       if (text.isEmpty) return <String, dynamic>{};
       // Large payloads (samples ~300 KB, PMC ~217 KB) decode off the UI isolate.
       final Map<String, dynamic>? decoded = text.length > 65536
@@ -64,7 +69,8 @@ class HealthApi {
               ? jsonDecode(text) as Map<String, dynamic>
               : null);
       return decoded;
-    } catch (_) {
+    } catch (e) {
+      lastError = '${uri.path} failed (${e.runtimeType})';
       return null;
     } finally {
       client.close(force: true);
@@ -601,6 +607,10 @@ class HealthApi {
     } finally {
       client.close(force: true);
     }
+  }
+
+  Future<Map<String, dynamic>?> fetchFitMeta(String canonicalId) async {
+    return _request('GET', _uri('/api/workouts/fit/${Uri.encodeComponent(canonicalId)}', {'meta': '1'}));
   }
 
   Future<({bool ok, String message})> pushWorkoutToStrava(
