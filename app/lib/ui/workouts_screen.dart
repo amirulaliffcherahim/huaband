@@ -749,7 +749,9 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                   ],
                   if (c.pmcSnapshot!.tid30dPct.z1 != null) ...[
                     const SizedBox(height: 14),
-                    Text('30-day intensity distribution (Seiler 3-zone)',
+                    Text(
+                      c.label('30-day intensity distribution (Seiler 3-zone)',
+                          '30-day effort mix'),
                         style: AppType.label(p.textMuted, size: 11.5)),
                     const SizedBox(height: 6),
                     ZenTidBar(
@@ -1280,7 +1282,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
                           'elev gain',
                         ),
                       ),
-                      Expanded(child: ZenStat(trimpText, 'TRIMP')),
+                      Expanded(child: ZenStat(trimpText, c.label('TRIMP', 'Effort score'))),
                       Expanded(
                         child: ZenStat(
                           sci.efGap != null
