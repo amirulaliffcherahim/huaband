@@ -40,6 +40,33 @@ class FixedAgnssSource implements AgnssSource {
   }
 }
 
+class FixedPgnssSource implements PgnssSource {
+  FixedPgnssSource(this.files, {this.skip});
+  final Map<String, Uint8List>? files;
+  final String? skip;
+
+  @override
+  String? lastSkipReason;
+
+  @override
+  Future<Map<String, Uint8List>?> fetchAll() async {
+    lastSkipReason = skip;
+    return files;
+  }
+}
+
+const _pgnssUrl =
+    'com.huawei.higeo_dataModule_PGNSSConfig?type=HW_EEV2/HW_PGNSS_PRED;';
+
+HuaweiTlv ephemerisWant(String url) => HuaweiTlv()
+  ..putTlv(
+    0x81,
+    HuaweiTlv()
+      ..putByte(0x04, 0x1e)
+      ..putByte(0x05, 0x01)
+      ..putString(0x06, url),
+  );
+
 Uint8List rtcmStub([int n = 128]) {
   // 0xD3 preamble then filler: enough for the manager, which never parses RTCM.
   final b = Uint8List(n);
@@ -219,6 +246,75 @@ void main() {
       expect(got!.bytes.length, 7392);
       expect(got.fileName, 'HW_AGNSS_RTCM_33');
       await s.close(force: true);
+    });
+  });
+
+  group('AgnssManager PGNSS refusal', () {
+    AgnssManager withPgnss(FixedPgnssSource src, RecordingTransport t) {
+      final dispatcher = PacketDispatcher(
+        transport: t,
+        params: ParamsProvider()..secretKey = Uint8List(32),
+      );
+      return AgnssManager(
+        dispatcher: dispatcher,
+        source: FixedAgnssSource(rtcmStub()),
+        pgnssSource: src,
+        coarseFix: null,
+        log: (_) {},
+      );
+    }
+
+    test('an expired PGNSS window is refused with 1F/03 01=05', () async {
+      final t = RecordingTransport();
+      final src = FixedPgnssSource(null,
+          skip: 'PGNSS expired (window ended 2026-12-12T18:00:00.000Z)');
+      final m = withPgnss(src, t);
+      await m.handle(packet(
+        EphemerisService.id,
+        EphemerisDataRequest.cmdId,
+        ephemerisWant(_pgnssUrl),
+      ));
+      expect(t.services, ['1f/3'], reason: 'only the refusal goes out');
+      expect(m.lastPgnssSkip, contains('PGNSS expired'));
+      expect(m.active, isFalse, reason: 'nothing left hanging');
+    });
+
+    test('a non-1 PGNSS 1C/06 never stamps freshness', () async {
+      final t = RecordingTransport();
+      final src = FixedPgnssSource({'HW_PGNSS_GPS': rtcmStub()});
+      final m = withPgnss(src, t);
+      await m.handle(packet(
+        EphemerisService.id,
+        EphemerisDataRequest.cmdId,
+        ephemerisWant(_pgnssUrl),
+      ));
+      await m.handle(packet(
+        GpsFileService.id,
+        GpsFileCompleteRequest.cmdId,
+        HuaweiTlv()..putByte(0x01, 0x03),
+      ));
+      expect(m.receipt!.kind, 'pgnss');
+      expect(m.receipt!.acked, isFalse);
+      expect(m.lastUploadedAt, isNull, reason: 'no premature fresh flag');
+      expect(m.active, isFalse);
+    });
+
+    test('a healthy PGNSS pass does stamp freshness', () async {
+      final t = RecordingTransport();
+      final src = FixedPgnssSource({'HW_PGNSS_GPS': rtcmStub()});
+      final m = withPgnss(src, t);
+      await m.handle(packet(
+        EphemerisService.id,
+        EphemerisDataRequest.cmdId,
+        ephemerisWant(_pgnssUrl),
+      ));
+      await m.handle(packet(
+        GpsFileService.id,
+        GpsFileCompleteRequest.cmdId,
+        HuaweiTlv()..putByte(0x01, 0x01),
+      ));
+      expect(m.receipt!.acked, isTrue);
+      expect(m.lastUploadedAt, isNotNull);
     });
   });
 

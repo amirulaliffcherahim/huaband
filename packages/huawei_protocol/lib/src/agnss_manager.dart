@@ -620,8 +620,9 @@ class AgnssManager {
             if (_pgnssCompleted >= _pgnssFiles.length) {
               final total =
                   _pgnssFiles.values.fold<int>(0, (s, b) => s + b.length);
-              lastUploadedAt = DateTime.now();
-              lastUploadedBytes = total;
+              // Only a status=1 terminal counts as fresh: setting the stamp here
+              // before checking the outcome is what made a rejected transfer
+              // look like an update.
               _recordTerminal(
                 kind: 'pgnss',
                 bytes: total,
@@ -629,6 +630,7 @@ class AgnssManager {
                 files: '${_pgnssFiles.length} files',
               );
               log?.call('PGNSS: all ${_pgnssFiles.length} files uploaded!');
+              onStateChanged?.call();
             }
             return;
           }
