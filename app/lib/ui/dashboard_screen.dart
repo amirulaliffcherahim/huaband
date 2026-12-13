@@ -7,6 +7,7 @@ import '../data/app_clock.dart';
 import '../data/band_controller.dart';
 import '../data/health_api.dart';
 import 'design/app_colors.dart';
+import 'design/app_copy.dart';
 import 'design/app_typography.dart';
 import 'design/blurred_sheet.dart';
 import 'design/zen_card.dart';
@@ -557,9 +558,60 @@ class DashboardScreen extends StatelessWidget {
   Future<void> _openAddEvent(BuildContext context) async {
     final nameCtrl = TextEditingController(text: '10K Race');
     final distCtrl = TextEditingController(text: '10');
-    final targetCtrl = TextEditingController(text: '50');
+    final timeCtrl = TextEditingController();
+    final paceCtrl = TextEditingController();
+    var priority = 'A';
     var date = DateTime.now().add(const Duration(days: 21));
     final p = context.palette;
+    final form = unifiedRunningForm(controller);
+
+    int? parseClock(String raw) {
+      final parts = raw.trim().split(':').map((x) => x.trim()).toList();
+      if (parts.isEmpty || parts.any((x) => int.tryParse(x) == null)) return null;
+      final nums = parts.map(int.parse).toList();
+      if (nums.length == 3) return nums[0] * 3600 + nums[1] * 60 + nums[2];
+      if (nums.length == 2) return nums[0] * 60 + nums[1];
+      if (nums.length == 1) return nums[0] * 60;
+      return null;
+    }
+
+    int? parsePace(String raw) {
+      final m = RegExp(r"^(\d+)[:' ](\d{1,2})").firstMatch(raw.trim());
+      if (m == null) {
+        final min = int.tryParse(raw.trim());
+        return min == null ? null : min * 60;
+      }
+      return int.parse(m.group(1)!) * 60 + int.parse(m.group(2)!);
+    }
+
+    double kmValue() => double.tryParse(distCtrl.text.trim()) ?? 0;
+
+    void syncFromTime() {
+      final t = parseClock(timeCtrl.text);
+      final km = kmValue();
+      if (t != null && km > 0) {
+        paceCtrl.text = AppCopy.paceLabel((t / km).round()).replaceAll('/km', '');
+      }
+    }
+
+    void syncFromPace() {
+      final pace = parsePace(paceCtrl.text);
+      final km = kmValue();
+      if (pace != null && km > 0) {
+        timeCtrl.text = AppCopy.clock((pace * km).round());
+      }
+    }
+
+    String predictedHint() {
+      final km = kmValue();
+      final raw = km > 15
+          ? form.p21k
+          : km > 7
+              ? form.p10k
+              : form.p5k;
+      if (raw == null || raw.isEmpty) return 'No fitness prediction yet';
+      return 'Predicted ' + (km > 15 ? 'half ' : km > 7 ? '10K ' : '5K ') + raw;
+    }
 
     await showBlurredSheet<void>(
       context,
@@ -577,19 +629,47 @@ class DashboardScreen extends StatelessWidget {
                     controller: distCtrl,
                     label: 'Distance (km)',
                     keyboardType: TextInputType.number,
+                    onChanged: (_) => setLocal(() {}),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: ZenField(
-                    controller: targetCtrl,
-                    label: 'Target (min)',
-                    keyboardType: TextInputType.number,
+                    controller: timeCtrl,
+                    label: 'Target time (h:mm:ss)',
+                    keyboardType: TextInputType.datetime,
+                    onChanged: (_) => setLocal(syncFromTime),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
+            ZenField(
+              controller: paceCtrl,
+              label: 'or aimed pace (6\'24\")',
+              keyboardType: TextInputType.text,
+              onChanged: (_) => setLocal(syncFromPace),
+            ),
+            const SizedBox(height: 6),
+            Text(predictedHint(), style: AppType.caption(p.textMuted, size: 11)),
+            const SizedBox(height: 12),
+            Text('Priority', style: AppType.label(p.textSecondary, size: 12)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final pr in const ['A', 'B', 'C'])
+                  ChoiceChip(
+                    label: Text('$pr race',
+                        style: AppType.caption(
+                            priority == pr ? p.textPrimary : p.textMuted,
+                            size: 11)),
+                    selected: priority == pr,
+                    onSelected: (_) => setLocal(() => priority = pr),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
             Material(
               color: p.fill,
               shape: const StadiumBorder(),
@@ -600,23 +680,20 @@ class DashboardScreen extends StatelessWidget {
                     context: ctx,
                     initialDate: date,
                     firstDate: DateTime.now(),
-                    lastDate: DateTime.now().add(const Duration(days: 730)),
+                    lastDate: DateTime.now().add(const Duration(days: 365 * 2)),
                   );
                   if (picked != null) setLocal(() => date = picked);
                 },
                 child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.calendar_today_rounded,
-                          size: 16, color: p.accent),
+                      Icon(Icons.calendar_today_rounded, size: 16, color: p.accent),
                       const SizedBox(width: 8),
                       Text(
                         '${date.day} ${_months[date.month - 1]} ${date.year}',
-                        style:
-                            AppType.numeric(p.textPrimary, size: 14, weight: 650),
+                        style: AppType.numeric(p.textPrimary, size: 14, weight: 650),
                       ),
                     ],
                   ),
@@ -628,13 +705,20 @@ class DashboardScreen extends StatelessWidget {
               width: double.infinity,
               child: FilledButton(
                 onPressed: () async {
+                  final km = kmValue();
+                  final target = parseClock(timeCtrl.text) ??
+                      (parsePace(paceCtrl.text) != null && km > 0
+                          ? (parsePace(paceCtrl.text)! * km).round()
+                          : null);
                   await controller.createEvent({
                     'name': nameCtrl.text.trim().isEmpty
                         ? 'Race Event'
                         : nameCtrl.text.trim(),
                     'date': date.toIso8601String().substring(0, 10),
-                    'distanceKm': double.tryParse(distCtrl.text.trim()) ?? 10.0,
-                    'targetMin': int.tryParse(targetCtrl.text.trim()),
+                    'distanceKm': km > 0 ? km : 10.0,
+                    if (target != null && target > 0) 'target_time_s': target,
+                    if (target != null && target > 0) 'targetMin': (target / 60).round(),
+                    'priority': priority,
                   });
                   if (ctx.mounted) Navigator.of(ctx).pop();
                 },

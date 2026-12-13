@@ -186,6 +186,36 @@ class _CalendarScreenState extends State<CalendarScreen> {
             ),
             const SizedBox(height: 12),
           ],
+          if ((_data?['next_event'] as Map?) != null) ...[
+            Builder(builder: (ctx) {
+              final ev = (_data!['next_event'] as Map).cast<String, dynamic>();
+              final copy = AppCopy(c.simpleMode);
+              return ZenCard(
+                onTap: () async {
+                  final iso = (ev['date'] ?? '').toString();
+                  final day = DateTime.tryParse(iso);
+                  if (day == null) return;
+                  setState(() => _month = DateTime(day.year, day.month));
+                  await _load();
+                  if (!mounted) return;
+                  await _openDay(day, iso);
+                },
+                child: Row(
+                  children: [
+                    Icon(Icons.flag_rounded, size: 18, color: p.chartWarn),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(copy.nextEventLine(ev),
+                          style: AppType.body(p.textPrimary, size: 12.5)),
+                    ),
+                    Icon(Icons.chevron_right_rounded,
+                        size: 18, color: p.textMuted),
+                  ],
+                ),
+              );
+            }),
+            const SizedBox(height: 12),
+          ],
           ZenCard(
             child: Column(
               children: [
@@ -433,6 +463,30 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
     final plan = (_planner!['plan'] as Map?)?.cast<String, dynamic>() ?? const {};
     final days = (plan['days'] as List?) ?? const [];
     final copy = AppCopy(c.simpleMode);
+    final phase = plan['block_phase']?.toString() ?? '';
+    final target = (plan['target_event'] as Map?)?.cast<String, dynamic>();
+    final aim = (plan['aimed_race_pace'] as Map?)?.cast<String, dynamic>();
+    final aimS = (aim?['s_per_km'] as num?)?.toInt();
+    final wave = (plan['wave'] as Map?)?.cast<String, dynamic>();
+    final iq = (plan['running_iq'] as Map?)?.cast<String, dynamic>();
+    final iqLast = (iq?['last_outcome'] as Map?)?.cast<String, dynamic>();
+    final waveWeek = (wave?['wave_week'] as num?)?.toInt();
+    final waveLoad = (wave?['load_weeks'] as num?)?.toInt();
+    final wavePattern = wave?['wave_pattern']?.toString() ?? '';
+    final iqProtocol = iqLast?['protocol']?.toString();
+    final iqOutcome = iqLast?['outcome']?.toString();
+    final phaseBits = <String>[
+      if (phase.isNotEmpty)
+        phase[0].toUpperCase() + phase.substring(1).replaceAll('_', ' '),
+      if (target != null && target['name'] != null) target['name'].toString(),
+      if (aimS != null) '${copy.aimedPace} ${AppCopy.paceLabel(aimS)}',
+      if (wave != null && waveWeek != null)
+        'Wave ${waveWeek}/${waveLoad ?? '?'} · ${wavePattern}',
+      if (wave != null && wave['is_valley_week'] == true)
+        copy.call('Valley (absorption week)', 'Easy recovery week'),
+      if (iqProtocol != null)
+        'IQ: ${iqProtocol} · ${iqOutcome ?? ''}',
+    ];
     final chips = <String>{
       for (final raw in (plan['guardrails_applied'] as List?) ?? const [])
         copy.guardrail(raw.toString()),
@@ -468,7 +522,22 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
                   ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
+            if (phaseBits.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.stacked_line_chart_rounded,
+                        size: 15, color: px.accent),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(phaseBits.join(' · '),
+                          style: AppType.caption(px.accent, size: 11.5)),
+                    ),
+                  ],
+                ),
+              ),
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 420),
               child: ListView(
@@ -516,7 +585,9 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
                                             '${_slotLabel(s['slot'])}'
                                             '${s['title']}'
                                             '${s['distance_km'] != null ? ' · ${s['distance_km']} km' : ''}'
-                                            '${s['pace_band'] != null ? ' · ${s['pace_band']}' : ''}',
+                                            '${s['pace_band'] != null ? ' · ${s['pace_band']}' : ''}'
+                                            '${s['finish_by'] != null ? ' · finish by ${s['finish_by']}' : ''}'
+                                            '${s['fueling_cue'] != null ? ' · ' + (copy.simple ? 'fuel on long runs' : s['fueling_cue'].toString()) : ''}',
                                             style: AppType.body(px.textSecondary,
                                                 size: 11.5),
                                           ),
@@ -591,6 +662,21 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
   List<Map<String, dynamic>> _sessionsOn(String date) =>
       _list('sessions').where((e) => e['date'] == date).toList();
 
+  /// Label/value row used by the race card.
+  Widget _eventRow(AppPalette px, String label, String value) => Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Row(
+          children: [
+            Text(label,
+                style: AppType.caption(px.textMuted, size: 11.5)),
+            const Spacer(),
+            Text(value,
+                style:
+                    AppType.numeric(px.textPrimary, size: 12.5, weight: 640)),
+          ],
+        ),
+      );
+
   Future<void> _openDay(DateTime day, String iso) async {
     final runs = _runsOn(iso);
     final events = _eventsOn(iso);
@@ -656,19 +742,48 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
                   ),
                 for (final e in events)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Row(
-                      children: [
-                        Icon(Icons.flag_rounded,
-                            size: 16, color: px.chartWarn),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '${e['name']} · ${e['distanceKm']} km',
-                            style: AppType.body(px.textPrimary, size: 13),
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: ZenCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.flag_rounded,
+                                  size: 18, color: px.chartWarn),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  (e['name'] ?? 'Race').toString(),
+                                  style: AppType.rowTitle(px.textPrimary),
+                                ),
+                              ),
+                              ZenBadge(
+                                '${e['priority'] ?? 'A'} race',
+                                color: px.chartWarn,
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 8),
+                          _eventRow(px, 'Distance',
+                              '${e['distance_km'] ?? e['distanceKm'] ?? '—'} km'),
+                          _eventRow(px, 'Target time',
+                              AppCopy.clock((e['target_time_s'] as num?)?.toInt() ??
+                                  (((e['targetMin'] as num?)?.toInt() ?? 0) * 60))),
+                          _eventRow(
+                            px,
+                            AppCopy(c.simpleMode).aimedPace,
+                            AppCopy.paceLabel(
+                              (e['aimed_pace_s_km'] as num?)?.toInt() ??
+                                  (e['predicted_pace_s_km'] as num?)?.toInt(),
+                            ),
+                          ),
+                          _eventRow(px,
+                              AppCopy(c.simpleMode).predictedFinish,
+                              AppCopy.clock(
+                                  (e['predicted_time_s'] as num?)?.toInt())),
+                        ],
+                      ),
                     ),
                   ),
                 for (final e in _painOn(iso))

@@ -49,6 +49,43 @@ class AppCopy {
     return call('Guardrail plan', 'Smart safety plan');
   }
 
+  String get aimedPace => call('Aimed pace', 'Target pace');
+  String get predictedFinish => call('Predicted finish', 'Expected finish');
+
+  /// "2:20:00" / "50:00" from seconds.
+  static String clock(int? sec) {
+    if (sec == null || sec <= 0) return '—';
+    final h = sec ~/ 3600;
+    final m = (sec % 3600) ~/ 60;
+    final s = sec % 60;
+    return h > 0
+        ? '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}'
+        : '${m}:${s.toString().padLeft(2, '0')}';
+  }
+
+  /// "6'38\"/km" from seconds per km.
+  static String paceLabel(int? secPerKm) {
+    if (secPerKm == null || secPerKm <= 0) return '—';
+    return "${secPerKm ~/ 60}'${(secPerKm % 60).toString().padLeft(2, '0')}\"/km";
+  }
+
+  /// One compact line for the calendar strip above the month grid.
+  String nextEventLine(Map<String, dynamic> e) {
+    final km = e['distance_km'];
+    final phase = (e['block_phase'] ?? '').toString();
+    final aim = (e['aimed_pace_s_km'] as num?)?.toInt() ??
+        (e['predicted_pace_s_km'] as num?)?.toInt();
+    final parts = <String>[
+      (e['name'] ?? 'Race').toString(),
+      if (km != null) '$km km',
+      shortDate((e['date'] ?? '').toString()),
+      if (aim != null) '$aimedPace ${paceLabel(aim)}',
+      if (phase.isNotEmpty)
+        phase[0].toUpperCase() + phase.substring(1).replaceAll('_', ' '),
+    ];
+    return parts.join(' · ');
+  }
+
   String guardrail(String raw) {
     final s = raw.toLowerCase();
     if (s.contains('weekly cap')) {

@@ -26,6 +26,18 @@ void main() {
         'Recovery week (low sleep)');
     expect(complete.guardrail('deload: sleep_debt'), 'Deload · sleep debt');
     expect(AppCopy.humanDate('2026-12-14'), 'Mon, Dec 14');
+    expect(
+      const AppCopy(true).nextEventLine({
+        'name': 'Twincity',
+        'distance_km': 21.1,
+        'date': '2027-01-24',
+        'aimed_pace_s_km': 398,
+        'block_phase': 'peak',
+      }),
+      '''Twincity · 21.1 km · Jan 24 · Target pace 6'38"/km · Peak''',
+    );
+    expect(AppCopy.clock(8400), '2:20:00');
+    expect(AppCopy.paceLabel(398), '''6'38"/km''');
   });
 
   test('Band zone bars share one denominator', () {

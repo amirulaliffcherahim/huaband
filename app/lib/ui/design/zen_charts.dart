@@ -9,6 +9,12 @@ import 'app_copy.dart';
 import 'app_typography.dart';
 import 'zen_card.dart';
 
+/** Painted X-label dx kept fully inside [0, width]. */
+double clampXLabel(double centre, double labelWidth, double width) {
+  return (centre - labelWidth / 2)
+      .clamp(2.0, math.max(2.0, width - labelWidth - 2));
+}
+
 /// Vertical bars for discrete comparison (per day, per hour, per zone).
 /// Automatically scrolls left/right with a pinned Y-axis when there are many
 /// bars; tap any bar (or long-press + drag) to snap a vertical crosshair and
@@ -787,7 +793,10 @@ class _RangeCapsulePainter extends CustomPainter {
         maxLines: 1,
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: slotW);
-      tp.paint(canvas, Offset(cx - tp.width / 2, plotH + 5));
+      // Keep the first/last label inside the canvas: an unclamped centre put
+      // half of "00h" off the left edge and cut "23h" on the right.
+      final dx = clampXLabel(cx, tp.width, size.width);
+      tp.paint(canvas, Offset(dx, plotH + 5));
     }
   }
 

@@ -232,6 +232,7 @@ class ZenField extends StatelessWidget {
   final TextInputType? keyboardType;
   final bool obscure;
   final ValueChanged<String>? onSubmitted;
+  final ValueChanged<String>? onChanged;
 
   const ZenField({
     super.key,
@@ -241,6 +242,7 @@ class ZenField extends StatelessWidget {
     this.keyboardType,
     this.obscure = false,
     this.onSubmitted,
+    this.onChanged,
   });
 
   @override
@@ -250,6 +252,7 @@ class ZenField extends StatelessWidget {
       keyboardType: keyboardType,
       obscureText: obscure,
       onSubmitted: onSubmitted,
+      onChanged: onChanged,
       decoration: InputDecoration(labelText: label, hintText: hint),
     );
   }

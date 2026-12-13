@@ -28,10 +28,16 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
   bool _loading = true;
   bool _busy = false;
   final TextEditingController _customRule = TextEditingController();
+  final TextEditingController _bedtime = TextEditingController();
+  final TextEditingController _wake = TextEditingController();
+  final TextEditingController _caffeineCutoff = TextEditingController();
 
   @override
   void dispose() {
     _customRule.dispose();
+    _bedtime.dispose();
+    _wake.dispose();
+    _caffeineCutoff.dispose();
     super.dispose();
   }
 
@@ -53,6 +59,9 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
         _prefs = {..._prefs, ...(out!['prefs'] as Map).cast<String, dynamic>()};
       }
       _customRule.text = (_prefs['custom_rule'] ?? '').toString();
+      _bedtime.text = (_prefs['target_bedtime'] ?? '23:00').toString();
+      _wake.text = (_prefs['target_wake_time'] ?? '06:30').toString();
+      _caffeineCutoff.text = (_prefs['caffeine_cutoff_hour'] ?? 12).toString();
       _loading = false;
     });
   }
@@ -335,6 +344,47 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
               hintText: 'e.g. no running before 7am',
             ),
             onChanged: (v) => _prefs['custom_rule'] = v,
+          ),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: _prefs['fueling_cues_enabled'] != false,
+            onChanged: (v) =>
+                setState(() => _prefs['fueling_cues_enabled'] = v),
+            title: Text('Fueling & caffeine cues',
+                style: AppType.label(p.textPrimary, size: 13)),
+            subtitle: Text('Gels on long runs; optional caffeine only where safe',
+                style: AppType.caption(p.textMuted, size: 11)),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _bedtime,
+                  style: AppType.body(p.textPrimary, size: 13),
+                  decoration: const InputDecoration(labelText: 'Target bedtime (HH:MM)'),
+                  onChanged: (v) => _prefs['target_bedtime'] = v,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _wake,
+                  style: AppType.body(p.textPrimary, size: 13),
+                  decoration: const InputDecoration(labelText: 'Wake time (HH:MM)'),
+                  onChanged: (v) => _prefs['target_wake_time'] = v,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _caffeineCutoff,
+            keyboardType: TextInputType.number,
+            style: AppType.body(p.textPrimary, size: 13),
+            decoration: const InputDecoration(labelText: 'Caffeine cutoff hour (24h)'),
+            onChanged: (v) =>
+                _prefs['caffeine_cutoff_hour'] = int.tryParse(v) ?? 12,
           ),
         ],
       ),
