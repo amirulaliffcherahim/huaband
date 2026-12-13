@@ -471,6 +471,43 @@ class ZenSegmentBar extends StatelessWidget {
   }
 }
 
+/// Slim percentile meter. The track always has a height (so a Row cannot
+/// collapse it) and the fill is drawn as a fraction of the measured width.
+class ZenPercentileBar extends StatelessWidget {
+  final double fraction;
+  final double height;
+
+  const ZenPercentileBar({super.key, required this.fraction, this.height = 6});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final f = fraction.isNaN ? 0.0 : fraction.clamp(0.0, 1.0);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: SizedBox(
+        height: height,
+        child: Stack(
+          children: [
+            Positioned.fill(child: ColoredBox(color: p.fill)),
+            if (f > 0)
+              Positioned.fill(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: f,
+                    heightFactor: 1,
+                    child: ColoredBox(color: p.accent),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Legend dot + label + value.
 class ZenLegend extends StatelessWidget {
   final String label;
@@ -572,6 +609,9 @@ class ZenChart extends StatefulWidget {
   final Color? color;
   final String? emptyLabel;
   final String Function(int value)? format;
+  /// Y-axis tick label, for series stored in fixed-point (e.g. VO2max ×10).
+  /// Defaults to the rounded tick value.
+  final String Function(double tick)? axisFormat;
   final bool zeroBased;
   final int? referenceValue;
   final String? referenceLabel;
@@ -596,6 +636,7 @@ class ZenChart extends StatefulWidget {
     this.color,
     this.emptyLabel,
     this.format,
+    this.axisFormat,
     this.zeroBased = false,
     this.referenceValue,
     this.referenceLabel,
@@ -848,7 +889,7 @@ class _ZenChartState extends State<ZenChart> {
                           children: [
                             for (final t in axis.ticks.reversed)
                               Text(
-                                '${t.round()}',
+                                widget.axisFormat?.call(t) ?? '${t.round()}',
                                 style: AppType.numeric(p.textMuted,
                                     size: 10.5, weight: 540),
                               ),

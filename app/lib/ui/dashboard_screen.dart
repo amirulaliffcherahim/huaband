@@ -390,10 +390,13 @@ class DashboardScreen extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        Text('Nocturnal RHR corridor',
+                        Text(
+                            controller.label('Nocturnal RHR corridor',
+                                'Resting heart rate at night'),
                             style: AppType.cardTitle(p.textPrimary)),
                         const Spacer(),
-                        ZenBadge('60d SWC', color: p.good),
+                        ZenBadge(controller.label('60d SWC', '60d normal range'),
+                            color: p.good),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -464,7 +467,10 @@ class DashboardScreen extends StatelessWidget {
                           children: [
                             Row(
                               children: [
-                                Text('Effective VO2max history',
+                                Text(
+                                    controller.simpleMode
+                                        ? 'Running level history'
+                                        : 'Effective VO2max history',
                                     style: AppType.cardTitle(p.textPrimary)),
                                 const Spacer(),
                                 ZenBadge('${vo2Vals.length}d',
@@ -478,7 +484,12 @@ class DashboardScreen extends StatelessWidget {
                               height: 150,
                               scrollable: true,
                               color: p.chartPace,
-                              format: (v) => '${(v / 10).toStringAsFixed(1)} ml/kg',
+                              // Series is stored x10 so the plot keeps one
+                              // decimal; label the axis in real ml/kg.
+                              axisFormat: (t) => (t / 10).toStringAsFixed(1),
+                              format: (v) => controller.simpleMode
+                                  ? (v / 10).toStringAsFixed(1)
+                                  : '${(v / 10).toStringAsFixed(1)} ml/kg',
                             ),
                           ],
                         ),
@@ -1187,7 +1198,7 @@ class _PhysiologyCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('VO2 max & form',
+                    Text(controller.label('VO2 max & form', 'Effort & freshness'),
                         style: AppType.cardTitle(p.textPrimary)),
                     Text(form.sourceLabel,
                         style: AppType.caption(p.textMuted, size: 11)),
@@ -1195,7 +1206,7 @@ class _PhysiologyCard extends StatelessWidget {
                 ),
               ),
               ZenBadge(
-                '${form.formLabel} · TSB ${form.tsb}',
+                '${form.formLabel} · ${controller.label('TSB', 'Freshness')} ${form.tsb}',
                 color: fatigued ? p.highlight : p.accent,
               ),
             ],
@@ -1206,7 +1217,7 @@ class _PhysiologyCard extends StatelessWidget {
             children: [
               ZenHero(
                 form.vo2 == null ? '—' : form.vo2!.toStringAsFixed(1),
-                unit: form.vo2Unit,
+                unit: controller.simpleMode ? null : form.vo2Unit,
                 size: 36,
               ),
               const Spacer(),
@@ -1244,25 +1255,30 @@ class _PhysiologyCard extends StatelessWidget {
           const SizedBox(height: 8),
           ZenDisclosure(
             embedded: true,
-            header: Text('What ATL, CTL and TSB mean',
+            header: Text(
+                controller.label('What ATL, CTL and TSB mean',
+                    'What these three numbers mean'),
                 style: AppType.caption(p.textSecondary, size: 12)),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _Definition(
-                  term: 'ATL',
-                  text:
+                  term: controller.label('ATL', 'Fatigue'),
+                  text: controller.label(
                       'Acute training load — 7-day exponential average of workout load.',
+                      'How hard the last 7 days have been.'),
                 ),
                 _Definition(
-                  term: 'CTL',
-                  text:
+                  term: controller.label('CTL', 'Fitness'),
+                  text: controller.label(
                       'Chronic training load — 28-day average; your fitness base.',
+                      'How much training you carry from the last 4 weeks.'),
                 ),
                 _Definition(
-                  term: 'TSB',
-                  text:
+                  term: controller.label('TSB', 'Freshness'),
+                  text: controller.label(
                       'Training stress balance = CTL − ATL. Negative means fatigued; positive means fresh.',
+                      'Fitness minus fatigue. Negative means tired, positive means fresh.'),
                 ),
               ],
             ),
@@ -1457,34 +1473,8 @@ class _PercentilesCardState extends State<_PercentilesCard> {
                     Row(
                       children: [
                         Expanded(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: SizedBox(
-                              height: 6,
-                              child: Stack(
-                                children: [
-                                  Positioned.fill(
-                                    child: ColoredBox(color: p.fill),
-                                  ),
-                                  Positioned.fill(
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: FractionallySizedBox(
-                                        widthFactor:
-                                            (intlPct as num).clamp(0, 100) / 100,
-                                        child: Container(
-                                          height: 8,
-                                          decoration: BoxDecoration(
-                                            color: p.accent,
-                                            borderRadius: BorderRadius.circular(4),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
+                          child: ZenPercentileBar(
+                            fraction: (intlPct as num).clamp(0, 100) / 100,
                           ),
                         ),
                         const SizedBox(width: 8),
