@@ -1303,12 +1303,25 @@ class _MetricDetailScreenState extends State<MetricDetailScreen> {
           (k: 'Days synced', v: '${daily.length}'),
         ];
       case HealthMetric.heartRate:
+        // Server buckets cover the whole selected period; `samples` is capped
+        // for the timeline. Summarise from the buckets so the header cannot
+        // contradict the chart.
+        final serverBuckets =
+            (_server?.buckets ?? const []).where((b) => b.max > 0).toList();
         final hrs = [for (final s in samples) if (s.heartRate > 0) s.heartRate];
-        final lo = hrs.isEmpty ? null : hrs.reduce(math.min);
-        final hi = hrs.isEmpty ? null : hrs.reduce(math.max);
-        final av = hrs.isEmpty
-            ? null
-            : (hrs.reduce((a, b) => a + b) / hrs.length).round();
+        final lo = serverBuckets.isNotEmpty
+            ? serverBuckets.map((b) => b.min).reduce(math.min)
+            : (hrs.isEmpty ? null : hrs.reduce(math.min));
+        final hi = serverBuckets.isNotEmpty
+            ? serverBuckets.map((b) => b.max).reduce(math.max)
+            : (hrs.isEmpty ? null : hrs.reduce(math.max));
+        final av = serverBuckets.isNotEmpty
+            ? (serverBuckets.map((b) => b.avg).reduce((a, b) => a + b) /
+                    serverBuckets.length)
+                .round()
+            : (hrs.isEmpty
+                ? null
+                : (hrs.reduce((a, b) => a + b) / hrs.length).round());
         return [
           (k: 'Min', v: lo != null ? '$lo bpm' : '—'),
           (k: 'Avg', v: av != null ? '$av bpm' : '—'),

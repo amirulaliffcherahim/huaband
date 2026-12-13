@@ -6,6 +6,7 @@ import 'package:huawei_protocol/huawei_protocol.dart';
 
 import '../data/band_controller.dart';
 import '../data/dashboard_prefs.dart';
+import 'design/app_copy.dart';
 import 'design/app_colors.dart';
 import 'design/app_typography.dart';
 import 'design/zen_card.dart';
@@ -404,12 +405,12 @@ class _Card extends StatelessWidget {
           children: [
             ZenHero(
               form.vo2 == null ? '—' : form.vo2!.toStringAsFixed(1),
-              unit: form.vo2Unit,
+              unit: controller.simpleMode ? '' : form.vo2Unit,
               size: big,
             ),
             const SizedBox(height: 6),
             _badge(context,
-                '${form.formLabel} · CTL ${form.ctl} · TSB ${form.tsb}'),
+                '${form.formLabel} · ${AppCopy(controller.simpleMode).ctl} ${form.ctl} · ${AppCopy(controller.simpleMode).tsb} ${form.tsb}'),
           ],
         );
 
@@ -996,13 +997,13 @@ class _RunningFormHeroCard extends StatelessWidget {
                 children: [
                   ZenHero(
                     form.vo2 == null ? '—' : form.vo2!.toStringAsFixed(1),
-                    unit: form.vo2Unit,
+                    unit: controller.simpleMode ? '' : form.vo2Unit,
                     size: 32,
                   ),
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
                     child: ZenBadge(
-                      '${form.formLabel} · CTL ${form.ctl} · TSB ${form.tsb}',
+                      '${form.formLabel} · ${AppCopy(controller.simpleMode).ctl} ${form.ctl} · ${AppCopy(controller.simpleMode).tsb} ${form.tsb}',
                       color: form.tsb >= -10 ? p.accent : p.highlight,
                     ),
                   ),
@@ -1061,7 +1062,9 @@ class _RunningFormHeroCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 6, left: 2),
                 child: Text(
-                  'Daniels equivalents · Riegel 1.06-1.08 check',
+                  controller.simpleMode
+                      ? 'Predicted times from your recent runs'
+                      : 'Daniels equivalents · Riegel 1.06-1.08 check',
                   style: AppType.caption(p.textMuted, size: 9.5),
                 ),
               ),

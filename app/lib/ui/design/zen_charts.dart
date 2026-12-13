@@ -461,7 +461,11 @@ class _ZenRangeBarChartState extends State<ZenRangeBarChart> {
       rawMin = math.min(rawMin, widget.referenceValue!.toDouble());
       rawMax = math.max(rawMax, widget.referenceValue!.toDouble());
     }
-    final clampMax = widget.unit == '%' ? 100.0 : null;
+    final clampMax = widget.unit == '%'
+        ? 100.0
+        : widget.unit == 'bpm'
+            ? (allMax / 10).ceil() * 10.0
+            : null;
     final axis = computeNiceTicks(rawMin, rawMax, clampMax: clampMax);
 
     final sel = _selected != null ? _selected!.clamp(0, data.length - 1) : null;

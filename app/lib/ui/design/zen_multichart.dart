@@ -132,7 +132,7 @@ class _ZenRunMultiChartState extends State<ZenRunMultiChart> {
           spacing: 6,
           runSpacing: 6,
           children: [
-            for (final s in all)
+            for (final s in all.where((s) => _count(pts, s) >= 2))
               _LegendChip(
                 label: s.label,
                 unit: s.unit,
@@ -376,11 +376,10 @@ class _MultiPainter extends CustomPainter {
       final paint = Paint()..color = s.color;
       final topV = invert ? lo : hi;
       final botV = invert ? hi : lo;
-      _text(canvas, fmt(topV, s.unit), Offset(gutter + 4, top + inner - 9),
+      _textRight(canvas, fmt(topV, s.unit), gutter - 4, top + inner - 9,
           s.color.withValues(alpha: 0.85), 9);
-      _text(canvas, fmt(botV, s.unit),
-          Offset(gutter + 4, top + laneH - inner - 3),
-          s.color.withValues(alpha: 0.85), 9);
+      _textRight(canvas, fmt(botV, s.unit), gutter - 4,
+          top + laneH - inner - 3, s.color.withValues(alpha: 0.85), 9);
       _text(canvas, s.label, Offset(w - right + 4, top + laneH / 2 - 5),
           s.color.withValues(alpha: 0.9), 9);
 
@@ -432,6 +431,24 @@ class _MultiPainter extends CustomPainter {
           ..strokeWidth = 1.2,
       );
     }
+  }
+
+  /// Right-aligned label inside the gutter so it cannot paint over the line.
+  void _textRight(
+      Canvas canvas, String t, double rightX, double y, Color color, double size) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: t,
+        style: TextStyle(
+          color: color,
+          fontSize: size,
+          fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, Offset(rightX - tp.width, y));
   }
 
   void _text(Canvas canvas, String t, Offset at, Color color, double size) {

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:huawei_protocol/huawei_protocol.dart';
 
 import '../data/band_controller.dart';
+import 'design/app_copy.dart';
 import '../data/health_api.dart';
 import 'design/app_colors.dart';
 import 'design/app_typography.dart';
@@ -210,27 +211,47 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                 const SizedBox(height: 14),
                 _bandZonesCard(p, sci!.bandZones!),
               ],
-              if (sci?.efficiency != null && !sci!.efficiency!.isEmpty) ...[
-                const SizedBox(height: 14),
-                _efficiencyCard(p, sci.efficiency!),
-              ],
               const SizedBox(height: 14),
               ZenCard(
                 child: Wrap(
                   spacing: 18,
                   runSpacing: 14,
                   children: [
-                    _tile('TRIMP',
-                        sci?.trimp != null ? sci!.trimp!.toStringAsFixed(0) : '—'),
-                    _tile('EF',
-                        sci?.efGap != null ? sci!.efGap!.toStringAsFixed(2) : '—'),
                     _tile(
-                        sci?.decouplingRating == 'negative_split'
-                            ? 'Decoupling · neg split'
-                            : 'Decoupling',
+                        _copy.trimp,
+                        sci?.trimp != null
+                            ? sci!.trimp!.toStringAsFixed(0)
+                            : '—'),
+                    _tile(
+                        _copy.economy,
+                        sci?.efGap != null
+                            ? sci!.efGap!.toStringAsFixed(2)
+                            : (sci?.efficiency?.efficiencyFactor != null
+                                ? (sci!.efficiency!.efficiencyFactor! / 100)
+                                    .toStringAsFixed(2)
+                                              : '—')),
+                    _tile(
+                        sci?.decouplingPct != null
+                            ? _copy.decouplingLabel(sci!.decouplingPct!)
+                            : _copy.decoupling,
                         sci?.decouplingPct != null
                             ? '${sci!.decouplingPct!.toStringAsFixed(1)}%'
                             : '—'),
+                    if (!c.simpleMode && sci?.efficiency != null) ...[
+                      _tile(
+                          _copy.vo2,
+                          sci!.efficiency!.vo2AtPace?.toStringAsFixed(1) ?? '—'),
+                      _tile(
+                          _copy.pctVo2,
+                          sci.efficiency!.pctVo2maxUsed != null
+                              ? '${sci.efficiency!.pctVo2maxUsed!.toStringAsFixed(0)}%'
+                              : '—'),
+                    ],
+                    if (c.simpleMode &&
+                        sci?.efficiency?.pctVo2maxUsed != null)
+                      _tile(
+                          _copy.vo2,
+                          '${sci!.efficiency!.pctVo2maxUsed!.toStringAsFixed(0)}% of max'),
                     _tile(
                         sci?.elevSource == 'srtm30m'
                             ? 'Elev gain (terrain)'
@@ -250,6 +271,7 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                 ZenCard(
                   child: Row(
                     children: [
+                      if (sci?.trackPoints.isEmpty ?? true)
                       Expanded(
                         child: OutlinedButton.icon(
                           icon: const Icon(Icons.route_rounded, size: 18),
@@ -309,6 +331,8 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
       ),
     );
   }
+
+  AppCopy get _copy => AppCopy(c.simpleMode);
 
   Widget _tile(String k, String v) => SizedBox(
         width: 96,
@@ -496,9 +520,9 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
   }
 
   Widget _bandZonesCard(AppPalette p, BandZones z) {
-    final maxSec = z.seconds.isEmpty
-        ? 0
-        : z.seconds.reduce((a, b) => a > b ? a : b);
+    // One denominator for every row, including <Z1, so 9m cannot look
+    // like 34m.
+    final frac = AppCopy.zoneFractions(z.belowZ1S, z.seconds);
     String bound(int v) =>
         z.mode == 'pace' ? "${v ~/ 60}'${(v % 60).toString().padLeft(2, '0')}\"" : '$v';
     return ZenCard(
@@ -540,7 +564,7 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(999),
                       child: LinearProgressIndicator(
-                        value: maxSec > 0 ? z.belowZ1S / maxSec : 0,
+                        value: frac[0],
                         minHeight: 7,
                         backgroundColor: p.fill,
                         valueColor:
@@ -576,7 +600,7 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(999),
                       child: LinearProgressIndicator(
-                        value: maxSec > 0 ? z.seconds[i] / maxSec : 0,
+                        value: frac[i + 1],
                         minHeight: 7,
                         backgroundColor: p.fill,
                         valueColor: AlwaysStoppedAnimation(p.accent),
@@ -599,34 +623,4 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
       ),
     );
   }
-
-  Widget _efficiencyCard(AppPalette p, RunningEfficiency e) => ZenCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Oxygen usage & efficiency',
-                style: AppType.cardTitle(p.textPrimary)),
-            const SizedBox(height: 4),
-            Text('Model estimates from pace and HR, not measured spirometry.',
-                style: AppType.caption(p.textMuted, size: 10.5)),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                    child: ZenStat(
-                        e.vo2AtPace?.toStringAsFixed(1) ?? '—', 'VO2 at pace')),
-                Expanded(
-                    child: ZenStat(
-                        e.pctVo2maxUsed != null
-                            ? '${e.pctVo2maxUsed!.toStringAsFixed(0)}%'
-                            : '—',
-                        '%VO2max')),
-                Expanded(
-                    child: ZenStat(
-                        e.efficiencyFactor?.toStringAsFixed(1) ?? '—', 'EF')),
-              ],
-            ),
-          ],
-        ),
-      );
 }

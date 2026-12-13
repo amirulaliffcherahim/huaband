@@ -704,6 +704,21 @@ class HealthApi {
     });
   }
 
+  Future<bool> plannerSessionDone(
+    String device, {
+    required String date,
+    required String title,
+    bool done = true,
+  }) async {
+    return await _request('POST', _uri('/api/planner/session/done'), body: {
+      'device': device,
+      'date': date,
+      'title': title,
+      'done': done,
+    }) !=
+        null;
+  }
+
   Future<bool> plannerAccept(String device) async =>
       await _request('POST', _uri('/api/planner/accept'), body: {'device': device}) !=
       null;

@@ -1271,7 +1271,7 @@ class _PhysiologyCard extends StatelessWidget {
             const SizedBox(height: 18),
             Row(
               children: [
-                Text('Karvonen HR zones',
+                Text(controller.label('Karvonen HR zones', 'Heart rate zones'),
                     style: AppType.caption(p.textSecondary)),
                 const Spacer(),
                 Text(
@@ -1419,8 +1419,6 @@ class _PercentilesCardState extends State<_PercentilesCard> {
             final m = (entry.value as Map?)?.cast<String, dynamic>() ?? const {};
             final intl =
                 (m['international'] as Map?)?.cast<String, dynamic>() ?? const {};
-            final local =
-                (m['local'] as Map?)?.cast<String, dynamic>() ?? const {};
             final label = switch (entry.key) {
               'vo2max' => 'VO2max',
               'bmi' => 'BMI',
@@ -1435,8 +1433,6 @@ class _PercentilesCardState extends State<_PercentilesCard> {
                 ? _hhmmss((value as num?)?.toInt())
                 : '$value $unit';
             final intlPct = intl['percentile'];
-            final localPct = local['percentile'];
-            final note = (local['note'] ?? intl['note'] ?? '').toString();
             rows.add(Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Column(
@@ -1453,18 +1449,44 @@ class _PercentilesCardState extends State<_PercentilesCard> {
                               size: 14, weight: 700)),
                     ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    [
-                      if (intlPct != null)
-                        '${_ordinal(intlPct as num)} pct · ${intl['basis']}',
-                      if (localPct != null)
-                        'local ${_ordinal(localPct as num)} pct · ${local['basis']}',
-                    ].join('  ·  '),
-                    style: AppType.caption(p.textMuted, size: 11),
-                  ),
-                  if (note.isNotEmpty)
-                    Text(note, style: AppType.caption(p.textMuted, size: 10.5)),
+                  if (intlPct != null) ...[
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: SizedBox(
+                              height: 6,
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child: ColoredBox(color: p.fill),
+                                  ),
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: FractionallySizedBox(
+                                      widthFactor: (intlPct as num) / 100,
+                                      child: ColoredBox(color: p.accent),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 92,
+                          child: Text(
+                            '${(intlPct).round()}% ${label == 'VO2max' ? 'higher' : 'faster'}',
+                            textAlign: TextAlign.right,
+                            style: AppType.caption(p.textMuted, size: 10),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ));
@@ -1499,8 +1521,8 @@ class _PercentilesCardState extends State<_PercentilesCard> {
               ...rows,
               const SizedBox(height: 10),
               Text(
-                'FRIEND = US adults measured by CPX; RunRepeat = race finishers. '
-                'Malaysian local percentiles exist only for BMI bands.',
+                'Sources: FRIEND 2015 (US adults, CPX), RunRepeat deciles (race finishers), NHMS 2023 (BMI bands). '
+                'No Malaysian VO2max or race-time distributions exist, so those local percentiles stay blank.',
                 style: AppType.caption(p.textMuted, size: 10),
               ),
             ],
@@ -1510,16 +1532,6 @@ class _PercentilesCardState extends State<_PercentilesCard> {
     );
   }
 
-  String _ordinal(num pct) {
-    final i = pct.round();
-    if (i >= 11 && i <= 13) return '${i}th';
-    return switch (i % 10) {
-      1 => '${i}st',
-      2 => '${i}nd',
-      3 => '${i}rd',
-      _ => '${i}th',
-    };
-  }
 
   String _hhmmss(int? sec) {
     if (sec == null || sec <= 0) return '—';
@@ -1568,7 +1580,10 @@ class _PredictionsCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Daniels VDOT equivalents; Riegel 1.06-1.08 cross-check.',
+            controller.label(
+                'Daniels VDOT equivalents; Riegel 1.06-1.08 cross-check.',
+                'Predicted race times from your recent runs.',
+              ),
             style: AppType.caption(p.textMuted, size: 10.5),
           ),
           const SizedBox(height: 12),

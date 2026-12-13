@@ -5,6 +5,7 @@ import 'design/app_colors.dart';
 import 'design/app_typography.dart';
 import 'design/blurred_sheet.dart';
 import 'design/zen_card.dart';
+import 'design/app_copy.dart';
 import 'run_detail_screen.dart';
 
 /// Month calendar of training: runs (detected), manual run marks, planned
@@ -254,9 +255,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final runs = _runsOn(iso);
     final mark = _markOn(iso);
     final events = _eventsOn(iso);
-    final plannedRuns =
-        _sessionsOn(iso).any((s) => s['type'] == 'run');
-    final planned = _scheduledFor(day).isNotEmpty || plannedRuns;
+final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
     final ran = runs.isNotEmpty || mark?['ran'] == true;
     final isToday = iso == todayIso;
 
@@ -287,14 +286,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
               children: [
                 // Adherence without extra labels: past planned + not run is a
                 // hollow ring; future planned is blue; done is filled teal.
-                if (planned && ran) _dot(p.chartGood),
+                if (planned && ran) _dot(kRan),
                 if (planned && !ran && iso.compareTo(todayIso) >= 0)
-                  _dot(p.accent),
+                  _dot(kPlanned),
                 if (planned && !ran && iso.compareTo(todayIso) < 0)
-                  _ring(p.textMuted),
-                if (!planned && ran) _dot(p.chartGood),
-                if (_painOn(iso).isNotEmpty) _dot(p.highlight),
-                if (events.isNotEmpty) _dot(p.chartWarn),
+                  _ring(kPlanned),
+                if (!planned && ran) _dot(kRan),
+                if (_painOn(iso).isNotEmpty) _dot(kPain),
+                if (events.isNotEmpty) _dot(kEvent),
                 if (mark?['note'] != null &&
                     (mark!['note'] as String).isNotEmpty)
                   _dot(p.textMuted),
@@ -305,6 +304,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
       ),
     );
   }
+
+  // Fixed semantic colours: teal ran, sky planned, gold event, coral pain.
+  static const kRan = Color(0xFF2DD4BF);
+  static const kPlanned = Color(0xFF60A5FA);
+  static const kEvent = Color(0xFFF59E0B);
+  static const kPain = Color(0xFFFB7185);
 
   Widget _dot(Color color) => Container(
         width: 5,
@@ -348,10 +353,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
         spacing: 12,
         runSpacing: 4,
         children: [
-          _legendItem(p, p.chartGood, 'Ran'),
-          _legendItem(p, p.accent, 'Planned'),
-          _legendItem(p, p.chartWarn, 'Event'),
-          _legendItem(p, p.highlight, 'Pain'),
+          _legendItem(p, kRan, 'Ran'),
+          _legendItem(p, kPlanned, 'Planned'),
+          _legendItem(p, kEvent, 'Event'),
+          _legendItem(p, kPain, 'Pain'),
           _legendItem(p, p.textMuted, 'Note'),
         ],
       );
@@ -425,8 +430,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
   Future<void> _openReview() async {
     if (_planner == null) return;
     final plan = (_planner!['plan'] as Map?)?.cast<String, dynamic>() ?? const {};
-    final env = (_planner!['envelope'] as Map?)?.cast<String, dynamic>() ?? const {};
     final days = (plan['days'] as List?) ?? const [];
+    final copy = AppCopy(c.simpleMode);
+    final chips = <String>{
+      for (final raw in (plan['guardrails_applied'] as List?) ?? const [])
+        copy.guardrail(raw.toString()),
+    };
     final action = await showBlurredSheet<String>(
       context,
       title: 'Next week · review',
@@ -445,7 +454,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
               spacing: 6,
               runSpacing: 6,
               children: [
-                for (final g in (plan['guardrails_applied'] as List?) ?? const [])
+                for (final g in chips)
                   Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -453,19 +462,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
                       color: px.fill,
                       borderRadius: BorderRadius.circular(999),
                     ),
-                    child: Text(g.toString(),
+                    child: Text(g,
                         style: AppType.caption(px.textMuted, size: 10)),
-                  ),
-                if (env['intensity_gate'] == 'easy_only')
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: px.highlight.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text('Pain guard · easy only',
-                        style: AppType.caption(px.highlight, size: 10)),
                   ),
               ],
             ),
@@ -482,8 +480,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(d['date']?.toString() ?? '',
-                                style: AppType.label(px.textPrimary, size: 12)),
+                            Text(
+                              AppCopy.humanDate(d['date']?.toString() ?? ''),
+                              style: AppType.label(px.textPrimary, size: 12),
+                            ),
                             for (final s in (d['sessions'] as List?) ?? const [])
                               if (s is Map)
                                 Padding(
@@ -577,6 +577,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
     var ran = runs.isNotEmpty || mark?['ran'] == true;
     final autoRan = runs.isNotEmpty;
 
+    final doneSet = {
+      for (final r in _list('session_done'))
+        '${r['date']}|${r['title']}',
+    };
     final saved = await showBlurredSheet<bool>(
       context,
       title: '${_dayNames[day.weekday - 1]}, ${day.day} ${_monthNames[day.month - 1]}',
@@ -666,6 +670,25 @@ class _CalendarScreenState extends State<CalendarScreen> {
                       children: [
                         Icon(_sessionIcon(s['type']?.toString()),
                             size: 16, color: px.accent),
+                        Checkbox(
+                          value: doneSet.contains(
+                              '${iso}|${s['title']}'),
+                          visualDensity: VisualDensity.compact,
+                          onChanged: (v) async {
+                            final api = c.api;
+                            if (api == null) return;
+                            await api.plannerSessionDone(
+                              c.pairedMac ?? 'unknown',
+                              date: iso,
+                              title: s['title'].toString(),
+                              done: v ?? false,
+                            );
+                            if (!mounted) return;
+                            await _load();
+                            if (!ctx.mounted) return;
+                            Navigator.of(ctx).pop(false);
+                          },
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Column(
