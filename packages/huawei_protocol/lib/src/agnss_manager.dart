@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -6,6 +7,27 @@ import 'frame.dart';
 import 'handshake_machine.dart' show PacketDispatcher;
 import 'packets/ephemeris_packets.dart';
 import 'packets/gps_assist_packets.dart';
+
+/// A coarse phone position + UTC time used to warm the band's receiver.
+///
+/// Ephemeris alone tells the band *which* satellites exist; it does not tell the
+/// receiver *where on Earth* it is. Without this hint the band still sweeps the
+/// whole sky for a first fix, which is the 10-minute cold start seen outdoors.
+class CoarseFix {
+  final double lat;
+  final double lon;
+  final double? altM;
+  final double? accuracyM;
+  final int unixS;
+
+  const CoarseFix({
+    required this.lat,
+    required this.lon,
+    required this.unixS,
+    this.altM,
+    this.accuracyM,
+  });
+}
 
 /// Supplies the AGNSS/RTCM file the band asks for.
 abstract class AgnssSource {
@@ -56,6 +78,13 @@ class HttpAgnssSource implements AgnssSource {
         log?.call('AGNSS HTTP 200 but empty body from $url');
         return null;
       }
+      // A 200 carrying an HTML error page parses into a "valid looking" file and
+      // the band then rejects the transfer. RTCM 3.3 always starts 0xD3.
+      if (bytes.first != 0xD3 || bytes.length < 60) {
+        log?.call('AGNSS payload is not RTCM 3.3 '
+            '(${bytes.length} B, first=0x${bytes.first.toRadixString(16)}) from $url');
+        return null;
+      }
       return (fileName: fileName, bytes: bytes);
     } catch (e) {
       log?.call('AGNSS HTTP error from $url: $e');
@@ -74,6 +103,9 @@ class NullAgnssSource implements AgnssSource {
 /// Supplies the 6 predicted PGNSS files (`HW_PGNSS_*`) for Pass 2 of `1F/*`+`1C/*`.
 abstract class PgnssSource {
   Future<Map<String, Uint8List>?> fetchAll();
+
+  /// Why the last [fetchAll] returned null, for the on-screen receipt.
+  String? get lastSkipReason => null;
 }
 
 class HttpPgnssSource implements PgnssSource {
@@ -81,6 +113,9 @@ class HttpPgnssSource implements PgnssSource {
   final String? bearerToken;
   final Duration timeout;
   final void Function(String message)? log;
+
+  @override
+  String? lastSkipReason;
 
   HttpPgnssSource({
     required this.baseUrl,
@@ -91,6 +126,7 @@ class HttpPgnssSource implements PgnssSource {
 
   @override
   Future<Map<String, Uint8List>?> fetchAll() async {
+    lastSkipReason = null;
     final clean =
         baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
     final client = HttpClient()..connectionTimeout = timeout;
@@ -114,14 +150,32 @@ class HttpPgnssSource implements PgnssSource {
       }
 
       final listRaw = await getBytes('$clean/list');
-      if (listRaw == null) return null;
+      if (listRaw == null) {
+        lastSkipReason = 'server unreachable';
+        return null;
+      }
       final decoded = jsonDecode(utf8.decode(listRaw));
       final names = ((decoded is Map ? decoded['files'] : null) as List?)
               ?.map((e) => e.toString())
               .where((s) => s.isNotEmpty)
               .toList() ??
           const <String>[];
-      if (names.isEmpty) return null;
+      if (names.isEmpty) {
+        // The server refuses an expired 7-day predicted-ephemeris capture. That
+        // is the correct answer: dead predicted data leaves the band thinking it
+        // is warm-started, so we must fall back to live RTCM 3.3 instead.
+        if (decoded is Map && decoded['expired'] == true) {
+          final win = decoded['window'];
+          final to = win is Map ? win['to'] : null;
+          lastSkipReason =
+              'PGNSS expired${to != null ? ' (window ended $to)' : ''}';
+        } else {
+          lastSkipReason = decoded is Map && decoded['reason'] != null
+              ? 'PGNSS unavailable (${decoded['reason']})'
+              : 'PGNSS list empty';
+        }
+        return null;
+      }
 
       final out = <String, Uint8List>{};
       for (final name in names) {
@@ -130,13 +184,103 @@ class HttpPgnssSource implements PgnssSource {
           out[name] = data;
         }
       }
-      return out.isEmpty ? null : out;
+      if (out.isEmpty) {
+        lastSkipReason = 'PGNSS files empty';
+        return null;
+      }
+      return out;
     } catch (e) {
+      lastSkipReason = 'PGNSS error: $e';
       log?.call('PGNSS HTTP error: $e');
       return null;
     } finally {
       client.close(force: true);
     }
+  }
+}
+
+/// What the band actually did with the last ephemeris offer.
+///
+/// Persisted by the caller so "did the band take the file?" survives a restart
+/// instead of living only in memory and reading as "updated 7.2 KB" forever.
+class AgnssReceipt {
+  final DateTime at;
+  final String kind; // 'agnss' | 'pgnss'
+  final int bytes;
+  final String? file;
+  final bool acked;
+  final int? status;
+  final double? lat;
+  final double? lon;
+  final bool coarseSent;
+  final String? error;
+  final String? note;
+
+  const AgnssReceipt({
+    required this.at,
+    required this.kind,
+    required this.bytes,
+    this.file,
+    this.acked = false,
+    this.status,
+    this.lat,
+    this.lon,
+    this.coarseSent = false,
+    this.error,
+    this.note,
+  });
+
+  Map<String, Object?> toJson() => {
+        'at': at.toIso8601String(),
+        'kind': kind,
+        'bytes': bytes,
+        'file': file,
+        'acked': acked,
+        'status': status,
+        'lat': lat,
+        'lon': lon,
+        'coarse': coarseSent,
+        'error': error,
+        'note': note,
+      };
+
+  static AgnssReceipt? fromJson(Map<String, Object?> m) {
+    final at = DateTime.tryParse(m['at']?.toString() ?? '');
+    if (at == null) return null;
+    return AgnssReceipt(
+      at: at,
+      kind: m['kind']?.toString() ?? 'agnss',
+      bytes: (m['bytes'] as num?)?.toInt() ?? 0,
+      file: m['file']?.toString(),
+      acked: m['acked'] == true,
+      status: (m['status'] as num?)?.toInt(),
+      lat: (m['lat'] as num?)?.toDouble(),
+      lon: (m['lon'] as num?)?.toDouble(),
+      coarseSent: m['coarse'] == true,
+      error: m['error']?.toString(),
+      note: m['note']?.toString(),
+    );
+  }
+
+  /// `AGNSS synced · 7.2 KB · ACK ✓ · Coords 3.14°N, 101.76°E · 2m ago`
+  String describe([DateTime? now]) {
+    if (error != null) return '${kind.toUpperCase()} failed: $error';
+    final kb = (bytes / 1024).toStringAsFixed(1);
+    final ack = acked ? 'ACK ✓' : 'no ACK';
+    final coords = lat != null && lon != null
+        ? 'Coords ${lat!.abs().toStringAsFixed(2)}°${lat! >= 0 ? 'N' : 'S'}, '
+            '${lon!.abs().toStringAsFixed(2)}°${lon! >= 0 ? 'E' : 'W'}'
+        : (coarseSent ? 'Coords sent' : 'no phone fix');
+    final age = _ago(now ?? DateTime.now());
+    return '${kind.toUpperCase()} synced · $kb KB · $ack · $coords · $age';
+  }
+
+  String _ago(DateTime now) {
+    final d = now.difference(at);
+    if (d.isNegative || d.inSeconds < 60) return 'just now';
+    if (d.inMinutes < 60) return '${d.inMinutes}m ago';
+    if (d.inHours < 24) return '${d.inHours}h ago';
+    return '${d.inDays}d ago';
   }
 }
 
@@ -159,11 +303,19 @@ class AgnssManager {
   final PgnssSource? pgnssSource;
   final void Function(String message)? log;
 
+  /// Reads a fresh coarse phone fix. `error` says exactly why there is none
+  /// (permission denied, no provider, timeout) so the receipt is actionable.
+  final Future<({CoarseFix? fix, String? error})> Function()? coarseFix;
+
+  /// How long to wait for the band to answer an offer before declaring it lost.
+  final Duration offerTimeout;
+
   ({String fileName, Uint8List bytes})? _pending;
   Map<String, Uint8List> _pgnssFiles = const {};
   int _pgnssCompleted = 0;
   int _transferSize = GpsFileService.defaultTransferSize;
   int _maxDataSize = GpsFileService.defaultMaxDataSize;
+  Timer? _watchdog;
 
   /// When true, a PGNSS request is answered with `7F=000186A4` instead of
   /// being ignored. Flip to compare the two behaviours on-device.
@@ -182,20 +334,57 @@ class AgnssManager {
   int? lastUploadedBytes;
   String? lastError;
 
+  /// Full receipt for the last offer/transfer, including the reason it failed.
+  AgnssReceipt? receipt;
+
+  /// Last reason a PGNSS pass was refused (e.g. `PGNSS expired (…)`).
+  String? lastPgnssSkip;
+
+  /// The coarse fix that actually went out on the link, for the receipt.
+  CoarseFix? _lastCoarse;
+
   final void Function()? onStateChanged;
 
   AgnssManager({
     required this.dispatcher,
     required this.source,
+    required this.coarseFix,
     this.pgnssSource,
     this.log,
     this.onStateChanged,
+    this.offerTimeout = const Duration(minutes: 2),
   });
 
   ParamsProvider get params => dispatcher.params;
 
   Future<void> _send(List<Uint8List> frames) =>
       dispatcher.transport.sendFrames(frames);
+
+  void _armWatchdog(String what) {
+    _watchdog?.cancel();
+    // The band can drop an offer silently (reboot, link idle, rejected file).
+    // Without this the status stays "Uploading…" and the manual button stays
+    // disabled for the rest of the session.
+    _watchdog = Timer(offerTimeout, () {
+      if (!active) return;
+      active = false;
+      lastError = 'band never acknowledged $what';
+      receipt = AgnssReceipt(
+        at: DateTime.now(),
+        kind: _requestedKind == 'pgnss' ? 'pgnss' : 'agnss',
+        bytes: lastUploadedBytes ?? 0,
+        file: _pending?.fileName,
+        error: lastError,
+      );
+      log?.call('AGNSS: $lastError — giving up');
+      onStateChanged?.call();
+    });
+  }
+
+  void _disarmWatchdog() {
+    _watchdog?.cancel();
+    _watchdog = null;
+  }
 
   /// Proactively fetch fresh RTCM 3.3 ephemeris and nudge the band (`18/04` +
   /// `1F/03 ready`) so the user doesn't have to wait for the band to ask.
@@ -206,6 +395,12 @@ class AgnssManager {
     if (_pending == null) {
       lastError = 'Ephemeris endpoint unreachable or empty';
       log?.call('AGNSS: $lastError');
+      receipt = AgnssReceipt(
+        at: DateTime.now(),
+        kind: 'agnss',
+        bytes: 0,
+        error: lastError,
+      );
       onStateChanged?.call();
       return false;
     }
@@ -213,9 +408,55 @@ class AgnssManager {
     _requestedKind = 'agnss';
     log?.call('AGNSS: fetched ${_pending!.bytes.length} B — nudging band');
     onStateChanged?.call();
+    // Coarse position before the offer: the band opens its GNSS task as soon as
+    // it sees 1F/03, so the hint has to already be on the link.
+    await _sendCoarseFix('before offer');
+    _armWatchdog('the ephemeris offer');
     await _send(GpsConfigPacket.encodeRequest(params));
     await _send(EphemerisOperator.encodeReady(params));
     return true;
+  }
+
+  /// Push `18/07` (UTC time + lat/lon) then `18/03` (the fix the band logs).
+  Future<void> _sendCoarseFix(String stage) async {
+    final provider = coarseFix;
+    if (provider == null) {
+      log?.call('AGNSS: coarse position $stage skipped — no location provider');
+      return;
+    }
+    ({CoarseFix? fix, String? error}) r;
+    try {
+      r = await provider();
+    } catch (e) {
+      r = (fix: null, error: e.toString());
+    }
+    final fix = r.fix;
+    if (fix == null) {
+      log?.call('AGNSS: coarse position $stage skipped — ${r.error ?? 'no fix'}');
+      return;
+    }
+    try {
+      await _send(CurrentGpsPacket.encodeRequest(
+        params,
+        timestampSec: fix.unixS,
+        lat: fix.lat,
+        lon: fix.lon,
+      ));
+      await _send(GpsDataPacket.encodeRequest(
+        params,
+        lat: fix.lat,
+        lon: fix.lon,
+        altitude: fix.altM ?? 0,
+        accuracy: fix.accuracyM ?? 50,
+        startTimeSec: fix.unixS,
+        endTimeSec: fix.unixS,
+      ));
+      log?.call('AGNSS: coarse position $stage sent '
+          '(${fix.lat.toStringAsFixed(4)}, ${fix.lon.toStringAsFixed(4)})');
+      _lastCoarse = fix;
+    } catch (e) {
+      log?.call('AGNSS: coarse position $stage failed — $e');
+    }
   }
 
   /// Entry point: call for every unsolicited packet.
@@ -229,6 +470,7 @@ class AgnssManager {
           final req = EphemerisRequest.fromTlv(tlv);
           log?.call('AGNSS: band requested (op=${req?.operation}, t=${req?.epochSec})');
           active = true;
+          _armWatchdog('the file list request');
           await _send(EphemerisRequest.encodeAck(params));
           // Ask which files the band wants.
           await _send(EphemerisDataRequest.encodeRequest(params));
@@ -249,15 +491,22 @@ class AgnssManager {
               if (map != null && map.isNotEmpty) {
                 _pgnssFiles = map;
                 _pgnssCompleted = 0;
+                lastPgnssSkip = null;
                 final totalB = map.values.fold<int>(0, (s, b) => s + b.length);
                 log?.call('PGNSS: offering ${map.length} files ($totalB B)');
+                _armWatchdog('the PGNSS offer');
                 onStateChanged?.call();
                 await _send(EphemerisOperator.encodeReady(params));
                 return;
               }
+              lastPgnssSkip = pgnssSource!.lastSkipReason ?? 'no PGNSS files';
+              log?.call('PGNSS: refusing — $lastPgnssSkip');
+            } else {
+              lastPgnssSkip = 'no PGNSS source configured';
             }
             log?.call('AGNSS: band asked for PGNSS ($url) — sending 1F/03 status=0x05 (unavailable)');
             await _send(EphemerisOperator.encodeUnavailable(params));
+            _disarmWatchdog();
             active = false;
             onStateChanged?.call();
             return;
@@ -268,7 +517,15 @@ class AgnssManager {
           if (_pending == null) {
             lastError = 'No ephemeris available from server';
             log?.call('AGNSS: no ephemeris available — sending 1F/03 status=0x05');
+            receipt = AgnssReceipt(
+              at: DateTime.now(),
+              kind: 'agnss',
+              bytes: 0,
+              error: lastError,
+              note: lastPgnssSkip,
+            );
             await _send(EphemerisOperator.encodeUnavailable(params));
+            _disarmWatchdog();
             active = false;
             onStateChanged?.call();
             return;
@@ -276,6 +533,7 @@ class AgnssManager {
           lastError = null;
           log?.call('AGNSS: offering ${_pending!.fileName} '
               '(${_pending!.bytes.length} B)');
+          _armWatchdog('the ephemeris transfer');
           onStateChanged?.call();
           await _send(EphemerisOperator.encodeReady(params));
           return;
@@ -337,6 +595,9 @@ class AgnssManager {
           final len = req.length == 0 ? _maxDataSize : req.length;
           if (req.offset == 0) {
             log?.call('AGNSS: 1C/04 streaming $fname (${data.length} B)...');
+            // Every block restarts the clock: a slow 800 KB PGNSS pass must not
+            // look like a lost offer.
+            _armWatchdog('the $fname transfer');
           }
           // Capture order is ACK **first**, then the data chunks. Sending the
           // chunks before the ACK makes the band time out and re-request offset 0.
@@ -357,23 +618,29 @@ class AgnssManager {
             _pgnssCompleted++;
             log?.call('PGNSS: 1C/06 status=$status ($_pgnssCompleted/${_pgnssFiles.length})');
             if (_pgnssCompleted >= _pgnssFiles.length) {
-              lastUploadedAt = DateTime.now();
-              lastUploadedBytes =
+              final total =
                   _pgnssFiles.values.fold<int>(0, (s, b) => s + b.length);
-              lastError = null;
-              active = false;
+              lastUploadedAt = DateTime.now();
+              lastUploadedBytes = total;
+              _recordTerminal(
+                kind: 'pgnss',
+                bytes: total,
+                status: status,
+                files: '${_pgnssFiles.length} files',
+              );
               log?.call('PGNSS: all ${_pgnssFiles.length} files uploaded!');
-              onStateChanged?.call();
             }
             return;
           }
           final uploaded = _pending?.bytes.length;
           log?.call('AGNSS: 1C/06 status=$status — complete');
-          if (status == 1 && uploaded != null) {
-            lastUploadedAt = DateTime.now();
-            lastUploadedBytes = uploaded;
-            lastError = null;
-          }
+          _recordTerminal(
+            kind: 'agnss',
+            bytes: uploaded ?? 0,
+            status: status,
+            files: _pending?.fileName,
+          );
+          _disarmWatchdog();
           active = false;
           _pending = null;
           onStateChanged?.call();
@@ -382,9 +649,47 @@ class AgnssManager {
     }
   }
 
+  /// `1C/06` is the only point where the band states an outcome. A non-1 status
+  /// used to be swallowed, which left the previous "Updated X KB" on screen and
+  /// made a rejected transfer look like a successful one.
+  void _recordTerminal({
+    required String kind,
+    required int bytes,
+    required int? status,
+    String? files,
+  }) {
+    final ok = status == 1;
+    if (ok) {
+      lastUploadedAt = DateTime.now();
+      lastUploadedBytes = bytes;
+      lastError = null;
+    } else {
+      lastError = 'band rejected the transfer (1C/06 status=0x'
+          '${(status ?? 0).toRadixString(16).padLeft(2, '0')})';
+      log?.call('AGNSS: $lastError');
+    }
+    final fix = _lastCoarse;
+    receipt = AgnssReceipt(
+      at: DateTime.now(),
+      kind: kind,
+      bytes: bytes,
+      file: files,
+      acked: ok,
+      status: status,
+      lat: fix?.lat,
+      lon: fix?.lon,
+      coarseSent: fix != null,
+      error: ok ? null : lastError,
+      note: lastPgnssSkip,
+    );
+    _disarmWatchdog();
+    active = false;
+  }
+
   /// Packets whose payload is raw binary are not TLV; the frame codec already
   /// surfaces them with `tlv == null`, so nothing to do there.
   void reset() {
+    _disarmWatchdog();
     active = false;
     _pending = null;
     _requestedKind = 'none';

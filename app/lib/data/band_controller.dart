@@ -32,6 +32,10 @@ class BandController extends ChangeNotifier {
 
   String agnssUrl = '';
 
+  /// Last AGNSS/PGNSS receipt, persisted so "did the band take the file?"
+  /// survives a restart instead of reading as a stale "updated 7.2 KB".
+  AgnssReceipt? agnssReceipt;
+
   /// A/B switch: answer PGNSS requests with "unsupported" instead of silence.
   bool _pgnssReplyUnsupported = false;
   bool get pgnssReplyUnsupported => _pgnssReplyUnsupported;
@@ -235,6 +239,10 @@ class BandController extends ChangeNotifier {
   DateTime? get lastAgnssAt => _agnss?.lastUploadedAt;
   int? get lastAgnssBytes => _agnss?.lastUploadedBytes;
   String? get lastAgnssError => _agnss?.lastError;
+  /// True between offering the file and the band's `1C/06`.
+  bool get agnssAwaitingAck => _agnss?.active ?? false;
+  /// Why the last PGNSS pass was refused (expired window, nothing on server).
+  String? get agnssPgnssSkip => _agnss?.lastPgnssSkip ?? agnssReceipt?.note;
 
   String get effectiveAgnssUrl {
     final explicit = agnssUrl.trim();
@@ -246,10 +254,68 @@ class BandController extends ChangeNotifier {
 
   Future<bool> updateAgnssNow() async {
     final m = _agnss;
-    if (m == null || stage != HandshakeStage.connected) return false;
+    if (m == null || stage != HandshakeStage.connected) {
+      agnssReceipt = AgnssReceipt(
+        at: DateTime.now(),
+        kind: 'agnss',
+        bytes: 0,
+        error: 'band not connected',
+      );
+      await sessionStore.saveAgnssReceipt(agnssReceipt!.toJson());
+      notifyListeners();
+      return false;
+    }
     final ok = await m.triggerUpdate();
+    _absorbReceipt();
     notifyListeners();
     return ok;
+  }
+
+  /// Copy the manager's receipt into the persisted one when it changed.
+  void _absorbReceipt() {
+    final r = _agnss?.receipt;
+    if (r == null || identical(r, agnssReceipt)) return;
+    agnssReceipt = r;
+    unawaited(sessionStore.saveAgnssReceipt(r.toJson()));
+  }
+
+  /// A fresh phone fix for the band's receiver: `lat/lon` plus UTC time.
+  /// The band needs a coarse position to turn an ephemeris download into a
+  /// ~30 s fix instead of a blind sky search.
+  Future<({CoarseFix? fix, String? error})> _readCoarseFix() async {
+    var status = await Permission.locationWhenInUse.status;
+    if (!status.isGranted) {
+      status = await Permission.locationWhenInUse.request();
+    }
+    if (!status.isGranted) {
+      return (
+        fix: null,
+        error: status.isPermanentlyDenied
+            ? 'Location permission denied — enable it in Settings'
+            : 'Location permission denied',
+      );
+    }
+    if (stage != HandshakeStage.connected) {
+      return (fix: null, error: 'band not connected');
+    }
+    try {
+      final raw = await _methodChannel.invokeMethod<Map>('getLocation');
+      if (raw == null) return (fix: null, error: 'no phone GPS fix yet');
+      final lat = (raw['lat'] as num).toDouble();
+      final lon = (raw['lon'] as num).toDouble();
+      return (
+        fix: CoarseFix(
+          lat: lat,
+          lon: lon,
+          unixS: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+          altM: (raw['alt'] as num?)?.toDouble(),
+          accuracyM: (raw['acc'] as num?)?.toDouble(),
+        ),
+        error: null,
+      );
+    } catch (e) {
+      return (fix: null, error: 'location read failed: $e');
+    }
   }
 
   // F4 - notifications
@@ -492,6 +558,7 @@ class BandController extends ChangeNotifier {
 
   Future<void> _loadSaved() async {
     agnssUrl = await sessionStore.loadAgnssUrl();
+    agnssReceipt = await sessionStore.loadAgnssReceipt();
     final saved = await sessionStore.loadPairedDevice();
     if (saved != null) {
       pairedMac = saved.mac;
@@ -568,6 +635,7 @@ class BandController extends ChangeNotifier {
               bearerToken: serverToken,
               log: logger.logInfo,
             ),
+      coarseFix: _readCoarseFix,
       pgnssSource: pgnssBase.isEmpty
           ? null
           : HttpPgnssSource(
@@ -576,7 +644,10 @@ class BandController extends ChangeNotifier {
               log: logger.logInfo,
             ),
       log: logger.logInfo,
-      onStateChanged: notifyListeners,
+      onStateChanged: () {
+        _absorbReceipt();
+        notifyListeners();
+      },
     )..pgnssReplyUnsupported = _pgnssReplyUnsupported;
   }
 
@@ -725,6 +796,13 @@ class BandController extends ChangeNotifier {
     ].request();
     final scanOk = statuses[Permission.bluetoothScan]?.isGranted ?? false;
     final connOk = statuses[Permission.bluetoothConnect]?.isGranted ?? false;
+    // Scanning does not need location (BLUETOOTH_SCAN is flagged
+    // neverForLocation), but the AGNSS coarse hint does. Say so instead of
+    // letting the band run a blind sky search.
+    final locOk = statuses[Permission.locationWhenInUse]?.isGranted ?? false;
+    if (!locOk) {
+      logger.logInfo('Location permission denied — AGNSS gets no coarse position');
+    }
     return scanOk && connOk;
   }
 

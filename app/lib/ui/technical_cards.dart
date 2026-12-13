@@ -156,17 +156,19 @@ class _AgnssCardState extends State<AgnssCard> {
     final c = widget.controller;
     final effective = c.effectiveAgnssUrl;
     final enabled = effective.isNotEmpty;
-    final statusText = c.agnssActive
-        ? 'Uploading RTCM 3.3 to band…'
-        : c.lastAgnssBytes != null
-            ? 'Updated ${(c.lastAgnssBytes! / 1024).toStringAsFixed(1)} KB'
-            : c.lastAgnssError != null
-                ? c.lastAgnssError!
-                : enabled
-                    ? (c.agnssUrl.trim().isEmpty
-                        ? 'Auto via server (/api/agnss/rtcm33)'
-                        : 'RTCM 3.3 assist enabled')
-                    : 'Not configured — cold-start GPS';
+    // The receipt is the truth: an offer with no ACK must never read as
+    // "Updated 7.2 KB", and a rejected transfer must say why.
+    final r = c.agnssReceipt;
+    final statusText = c.agnssAwaitingAck
+        ? 'Offered to band — waiting for ACK…'
+        : r != null
+            ? r.describe()
+            : enabled
+                ? (c.agnssUrl.trim().isEmpty
+                    ? 'Auto via server (/api/agnss/rtcm33)'
+                    : 'RTCM 3.3 assist enabled')
+                : 'Not configured — cold-start GPS';
+    final skip = c.agnssPgnssSkip;
     return ZenCard(
       padding: EdgeInsets.zero,
       child: Column(
@@ -216,6 +218,13 @@ class _AgnssCardState extends State<AgnssCard> {
                     'RTCM 3.3 ephemeris, uploaded on connect or on demand.',
                     style: AppType.body(p.textMuted, size: 12.5),
                   ),
+                  if (skip != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      skip,
+                      style: AppType.caption(p.textMuted, size: 11.5),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   TextField(
                     controller: _url,
@@ -241,7 +250,7 @@ class _AgnssCardState extends State<AgnssCard> {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
                                         content: Text(ok
-                                            ? 'GPS ephemeris offered to band'
+                                            ? 'AGNSS offered to band — waiting for ACK'
                                             : (c.lastAgnssError ??
                                                 'GPS ephemeris fetch failed')),
                                       ),
@@ -249,7 +258,7 @@ class _AgnssCardState extends State<AgnssCard> {
                                   }
                                 },
                           icon: const Icon(Icons.my_location_rounded, size: 16),
-                          label: const Text('Update GPS now'),
+                          label: const Text('Sync AGNSS Now'),
                         ),
                       TextButton.icon(
                         onPressed: () async {

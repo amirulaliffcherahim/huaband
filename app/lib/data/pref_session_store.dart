@@ -15,6 +15,7 @@ class PrefSessionStore implements SessionStore {
   static const _kPairedName = 'paired_name';
   static const _kLastSyncEpoch = 'last_sync_epoch';
   static const _kAgnssUrl = 'agnss_url';
+  static const _kAgnssReceipt = 'agnss_receipt';
   static const _kServerUrl = 'server_url';
   static const _kServerToken = 'server_token';
   static const _kPgnssUnsupported = 'pgnss_reply_unsupported';
@@ -154,6 +155,25 @@ class PrefSessionStore implements SessionStore {
   Future<void> saveAgnssUrl(String url) async {
     final p = await _prefs;
     await p.setString(_kAgnssUrl, url.trim());
+  }
+
+  /// Last AGNSS receipt as JSON, so "did the band accept the file?" outlives
+  /// the process instead of resetting to a blank card on every restart.
+  Future<AgnssReceipt?> loadAgnssReceipt() async {
+    final p = await _prefs;
+    final raw = p.getString(_kAgnssReceipt);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final m = jsonDecode(raw);
+      return m is Map ? AgnssReceipt.fromJson(Map<String, Object?>.from(m)) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveAgnssReceipt(Map<String, Object?> json) async {
+    final p = await _prefs;
+    await p.setString(_kAgnssReceipt, jsonEncode(json));
   }
 
   @override
