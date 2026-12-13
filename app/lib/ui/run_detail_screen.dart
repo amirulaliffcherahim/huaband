@@ -161,7 +161,7 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
                                 (moving > 0 && distKm > 0
                                     ? moving / distKm
                                     : null)),
-                            'GAP')),
+                            _copy.gap)),
                     Expanded(
                         child: ZenStat(
                             sci?.avgHrBpm != null
@@ -356,8 +356,10 @@ class _RunDetailScreenState extends State<RunDetailScreen> {
               children: [
                 Text('Running form', style: AppType.cardTitle(p.textPrimary)),
                 const Spacer(),
-                Text(f.provenance ?? 'Moore 2016',
-                    style: AppType.caption(p.textMuted, size: 10.5)),
+                // A citation is technical vocabulary; keep it out of Simple.
+                if (!c.simpleMode)
+                  Text(f.provenance ?? 'Moore 2016',
+                      style: AppType.caption(p.textMuted, size: 10.5)),
               ],
             ),
             const SizedBox(height: 12),
