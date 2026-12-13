@@ -372,9 +372,11 @@ class AgnssManager {
       receipt = AgnssReceipt(
         at: DateTime.now(),
         kind: _requestedKind == 'pgnss' ? 'pgnss' : 'agnss',
-        bytes: lastUploadedBytes ?? 0,
+        // The bytes of *this* offer, not of an earlier successful one.
+        bytes: _pending?.bytes.length ?? 0,
         file: _pending?.fileName,
         error: lastError,
+        note: lastPgnssSkip,
       );
       log?.call('AGNSS: $lastError — giving up');
       onStateChanged?.call();
@@ -533,6 +535,10 @@ class AgnssManager {
           lastError = null;
           log?.call('AGNSS: offering ${_pending!.fileName} '
               '(${_pending!.bytes.length} B)');
+          // Coarse position before the offer: the band opens its GNSS task as
+          // soon as it sees 1F/03, so the hint has to already be on the link.
+          // This is the band-initiated path, which is how it normally happens.
+          await _sendCoarseFix('before offer');
           _armWatchdog('the ephemeris transfer');
           onStateChanged?.call();
           await _send(EphemerisOperator.encodeReady(params));
@@ -642,6 +648,9 @@ class AgnssManager {
             status: status,
             files: _pending?.fileName,
           );
+          // The band now has fresh ephemeris and is about to search; hand it the
+          // coarse position so the search is a warm start, not a sky sweep.
+          if (status == 1) await _sendCoarseFix('after ephemeris');
           _disarmWatchdog();
           active = false;
           _pending = null;
