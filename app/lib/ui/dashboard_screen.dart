@@ -1525,6 +1525,30 @@ class _PercentilesCardState extends State<_PercentilesCard> {
                 'No Malaysian VO2max or race-time distributions exist, so those local percentiles stay blank.',
                 style: AppType.caption(p.textMuted, size: 10),
               ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => showModalBottomSheet<void>(
+                    context: context,
+                    showDragHandle: true,
+                    builder: (ctx) => Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                      child: Text(
+                        'Percentiles compare you with different populations. '
+                        'FRIEND 2015 = US adults measured by CPX. RunRepeat = race '
+                        'finishers (35M results). NHMS 2023 = Malaysian adult BMI bands. '
+                        'No Malaysian VO2max or race-time distribution is published, '
+                        'so those local percentiles stay blank. FRIEND and VO2max maths '
+                        'are peer-reviewed; RunRepeat is race data, not a lab test.',
+                        style: AppType.body(p.textSecondary, size: 12.5),
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.info_outline_rounded, size: 14),
+                  label: Text(widget.controller.simpleMode ? 'How this works' : 'Sources',
+                      style: AppType.caption(p.textMuted, size: 10.5)),
+                ),
+              ),
             ],
           );
         },

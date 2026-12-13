@@ -579,7 +579,7 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
 
     final doneSet = {
       for (final r in _list('session_done'))
-        '${r['date']}|${r['title']}',
+        (r['session_id'] ?? '${r['date']}|${r['title']}').toString(),
     };
     final saved = await showBlurredSheet<bool>(
       context,

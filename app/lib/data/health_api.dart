@@ -708,12 +708,14 @@ class HealthApi {
     String device, {
     required String date,
     required String title,
+    String? sessionId,
     bool done = true,
   }) async {
     return await _request('POST', _uri('/api/planner/session/done'), body: {
       'device': device,
       'date': date,
       'title': title,
+      if (sessionId != null) 'session_id': sessionId,
       'done': done,
     }) !=
         null;
