@@ -485,29 +485,45 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
                               AppCopy.humanDate(d['date']?.toString() ?? ''),
                               style: AppType.label(px.textPrimary, size: 12),
                             ),
-                            for (final s in (d['sessions'] as List?) ?? const [])
-                              if (s is Map)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 3),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Icon(_sessionIcon(s['type']?.toString()),
-                                          size: 14, color: px.textMuted),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: Text(
-                                          '${s['title']}'
-                                          '${s['distance_km'] != null ? ' · ${s['distance_km']} km' : ''}'
-                                          '${s['pace_band'] != null ? ' · ${s['pace_band']}' : ''}',
-                                          style: AppType.body(px.textSecondary,
-                                              size: 11.5),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                            if (d['day_intensity'] == 'rest')
+                              Padding(
+                                padding: const EdgeInsets.only(top: 3),
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.bedtime_outlined,
+                                        size: 14, color: px.textMuted),
+                                    const SizedBox(width: 6),
+                                    Text('Full rest',
+                                        style: AppType.caption(px.textMuted,
+                                            size: 11.5)),
+                                  ],
                                 ),
+                              )
+                            else
+                              for (final s in (d['sessions'] as List?) ?? const [])
+                                if (s is Map)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 3),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Icon(_sessionIcon(s['type']?.toString()),
+                                            size: 14, color: px.textMuted),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            '${_slotLabel(s['slot'])}'
+                                            '${s['title']}'
+                                            '${s['distance_km'] != null ? ' · ${s['distance_km']} km' : ''}'
+                                            '${s['pace_band'] != null ? ' · ${s['pace_band']}' : ''}',
+                                            style: AppType.body(px.textSecondary,
+                                                size: 11.5),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                           ],
                         ),
                       ),
@@ -548,6 +564,13 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
       await api.plannerDismiss(dev);
     }
     await _load();
+  }
+
+  /// 'AM · ' / 'PM · ' prefix; empty when the plan has no split.
+  String _slotLabel(Object? slot) {
+    if (slot == 'morning') return 'AM · ';
+    if (slot == 'evening') return 'PM · ';
+    return '';
   }
 
   IconData _sessionIcon(String? type) {
@@ -673,7 +696,7 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
                             size: 16, color: px.accent),
                         Checkbox(
                           value: doneSet.contains(
-                              '${iso}|${s['title']}'),
+                              '${s['session_id'] ?? '$iso|${s['title']}'}'),
                           visualDensity: VisualDensity.compact,
                           onChanged: (v) async {
                             final api = c.api;
@@ -682,6 +705,7 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
                               c.serverDevice,
                               date: iso,
                               title: s['title'].toString(),
+                              sessionId: s['session_id']?.toString(),
                               done: v ?? false,
                             );
                             if (!mounted) return;
@@ -696,6 +720,7 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
+                                '${_slotLabel(s['slot'])}'
                                 '${s['title']}'
                                 '${s['distance_km'] != null ? ' · ${s['distance_km']} km' : ''}'
                                 '${s['duration_min'] != null ? ' · ${s['duration_min']} min' : ''}',

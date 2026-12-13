@@ -27,6 +27,13 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
   };
   bool _loading = true;
   bool _busy = false;
+  final TextEditingController _customRule = TextEditingController();
+
+  @override
+  void dispose() {
+    _customRule.dispose();
+    super.dispose();
+  }
 
   BandController get c => widget.controller;
 
@@ -45,6 +52,7 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
       if (out?['prefs'] is Map) {
         _prefs = {..._prefs, ...(out!['prefs'] as Map).cast<String, dynamic>()};
       }
+      _customRule.text = (_prefs['custom_rule'] ?? '').toString();
       _loading = false;
     });
   }
@@ -181,6 +189,8 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+                _rulesCard(p),
+                const SizedBox(height: 12),
                 ZenCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -256,6 +266,78 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _rulesCard(AppPalette p) {
+    final split = _prefs['am_pm_split'] != false;
+    final hard = _prefs['hard_days_hard'] != false;
+    final rest = (_prefs['min_rest_days'] as num?)?.toInt() ?? 1;
+    final order = (_prefs['am_pm_order'] ?? 'auto').toString();
+    return ZenCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Rules', style: AppType.cardTitle(p.textPrimary)),
+          const SizedBox(height: 2),
+          Text('How the week is allowed to look.',
+              style: AppType.caption(p.textMuted, size: 11)),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: split,
+            onChanged: (v) => setState(() => _prefs['am_pm_split'] = v),
+            title: Text('AM/PM double days',
+                style: AppType.label(p.textPrimary, size: 13)),
+            subtitle: Text('Morning run + evening strength on one day',
+                style: AppType.caption(p.textMuted, size: 11)),
+          ),
+          if (split)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final mode in const [
+                  ('auto', 'Auto'),
+                  ('run_am_strength_pm', 'Run AM · strength PM'),
+                  ('strength_am_run_pm', 'Strength AM · run PM'),
+                ])
+                  ChoiceChip(
+                    label: Text(mode.$2,
+                        style: AppType.caption(
+                            order == mode.$1 ? p.textPrimary : p.textMuted,
+                            size: 11)),
+                    selected: order == mode.$1,
+                    onSelected: (_) =>
+                        setState(() => _prefs['am_pm_order'] = mode.$1),
+                  ),
+              ],
+            ),
+          _stepper(p, 'Minimum full rest days', rest, 1, 3, (v) {
+            setState(() => _prefs['min_rest_days'] = v);
+          }),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: hard,
+            onChanged: (v) => setState(() => _prefs['hard_days_hard'] = v),
+            title: Text('Hard days hard',
+                style: AppType.label(p.textPrimary, size: 13)),
+            subtitle: Text('Strength rides hard run days, easy days stay easy',
+                style: AppType.caption(p.textMuted, size: 11)),
+          ),
+          TextField(
+            controller: _customRule,
+            maxLength: 160,
+            style: AppType.body(p.textPrimary, size: 13),
+            decoration: const InputDecoration(
+              labelText: 'Custom rule (optional)',
+              hintText: 'e.g. no running before 7am',
+            ),
+            onChanged: (v) => _prefs['custom_rule'] = v,
+          ),
+        ],
+      ),
     );
   }
 
