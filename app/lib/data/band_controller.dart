@@ -22,6 +22,10 @@ import 'week_cache.dart';
 import 'pref_session_store.dart';
 
 class BandController extends ChangeNotifier {
+  /// Bumped after a full server refresh; cards listen instead of the whole app.
+  final ValueNotifier<int> dataRevision = ValueNotifier<int>(0);
+  /// Bumped when calendar-visible data changes (events, plans, marks).
+  final ValueNotifier<int> calendarRevision = ValueNotifier<int>(0);
   final HexLogger logger = HexLogger();
   final BleScanner scanner = BleScanner();
   final PrefSessionStore sessionStore = PrefSessionStore();
@@ -597,7 +601,16 @@ class BandController extends ChangeNotifier {
       healthSummary = null;
       return;
     }
-    final s = await a.summary(pairedMac ?? '', days: 7);
+    final activeDev = pairedMac ?? 'default';
+    // Batch 1: everything the visible tabs need, fetched together.
+    final batch1 = await Future.wait<dynamic>([
+      a.summary(activeDev, days: 7),
+      a.analytics(activeDev, days: analyticsDays),
+      a.sleepStages(activeDev),
+      a.runPlans(activeDev),
+      a.runSchedules(activeDev),
+    ]);
+    final s = batch1[0];
     if (s == null) {
       // Do NOT bail out: stages/workouts/analytics are independent calls and
       // must still load when the summary endpoint is slow or unavailable.
@@ -606,32 +619,37 @@ class BandController extends ChangeNotifier {
       healthSummary = s;
       if (s.latestTotals != null) todayTotals = s.latestTotals;
     }
-    healthAnalytics = await a.analytics(pairedMac ?? '', days: analyticsDays);
-    try {
-      final serverStages = await a.sleepStages(pairedMac ?? '');
-      if (serverStages.isNotEmpty) {
-        _mergeSleepStages(serverStages);
-        logger.logInfo('Sleep stages from hua-node: ${decodedSleepStages.length}');
-      }
-    } catch (_) {}
-    savedRunPlans = await a.runPlans(pairedMac ?? '');
-    savedRunSchedules = await a.runSchedules(pairedMac ?? '');
+    final analytics = batch1[1];
+    if (analytics != null) healthAnalytics = analytics;
+    final serverStages = (batch1[2] as List).cast<SleepStage>();
+    if (serverStages.isNotEmpty) {
+      _mergeSleepStages(serverStages);
+      logger.logInfo('Sleep stages from hua-node: ${decodedSleepStages.length}');
+    }
+    savedRunPlans = (batch1[3] as List).cast<Map<String, dynamic>>();
+    savedRunSchedules = (batch1[4] as List).cast<Map<String, dynamic>>();
     // Second attempt at the summary if the first failed.
     if (healthSummary == null) {
-      final retry = await a.summary(pairedMac ?? '', days: 7);
+      final retry = await a.summary(activeDev, days: 7);
       if (retry != null) {
         healthSummary = retry;
         if (retry.latestTotals != null) todayTotals = retry.latestTotals;
       }
     }
-    final recent = await a.samples(pairedMac ?? '', limit: 3000);
+    // Batch 2: heavier payloads in parallel, still before first paint settles.
+    final batch2 = await Future.wait<dynamic>([
+      a.samples(activeDev, limit: 2000),
+      a.workouts(activeDev, limit: 50),
+    ]);
+    final recent = (batch2[0] as List).cast<StepSample>();
     if (recent.isNotEmpty) {
       stepSamples = recent;
       try {
         await WeekCache.instance.putSamples(recent);
       } catch (_) {}
     }
-    final srvWorkouts = await a.workouts(pairedMac ?? '', limit: 50);
+    final srvWorkouts =
+        (batch2[1] as List).cast<({WorkoutSummary summary, List<TrackPoint> track})>();
     await loadServerWorkouts();
     if (srvWorkouts.isNotEmpty) {
       // The server may hold a GPS track the band fetch never delivered (2C
@@ -689,6 +707,7 @@ class BandController extends ChangeNotifier {
         '${healthSummary?.sampleCount ?? 0} samples, '
         '${srvWorkouts.length} workouts, '
         '${decodedSleepStages.length} sleep stages');
+    dataRevision.value++;
   }
 
   Future<void> setAgnssUrl(String url) async {
@@ -2418,6 +2437,7 @@ class BandController extends ChangeNotifier {
     if (a == null) return;
     await a.saveEvent(pairedMac ?? 'unknown', ev);
     healthAnalytics = await a.analytics(pairedMac ?? '', days: analyticsDays);
+    calendarRevision.value++;
     notifyListeners();
   }
 
@@ -2426,6 +2446,7 @@ class BandController extends ChangeNotifier {
     if (a == null) return;
     await a.saveEvent(pairedMac ?? 'unknown', {'id': id, 'deleted': true});
     healthAnalytics = await a.analytics(pairedMac ?? '', days: analyticsDays);
+    calendarRevision.value++;
     notifyListeners();
   }
 

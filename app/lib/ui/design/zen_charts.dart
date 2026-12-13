@@ -10,6 +10,19 @@ import 'app_typography.dart';
 import 'zen_card.dart';
 
 /** Painted X-label dx kept fully inside [0, width]. */
+/// Cheap content signature so painters only repaint when data changes.
+int objSeqSig(List<Object?>? list) {
+  if (list == null) return -1;
+  var h = 0x1fffffff & list.length;
+  for (var i = 0; i < list.length; i += 7) {
+    h = 0x1fffffff & (h * 31 + list[i].toString().hashCode);
+  }
+  if (list.isNotEmpty) {
+    h = 0x1fffffff & (h * 31 + list.last.toString().hashCode);
+  }
+  return h;
+}
+
 double clampXLabel(double centre, double labelWidth, double width) {
   return (centre - labelWidth / 2)
       .clamp(2.0, math.max(2.0, width - labelWidth - 2));
@@ -802,7 +815,7 @@ class _RangeCapsulePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RangeCapsulePainter old) =>
-      old.buckets != buckets ||
+      objSeqSig(old.buckets) != objSeqSig(buckets) ||
       old.selectedIdx != selectedIdx ||
       old.color != color;
 }
@@ -1369,7 +1382,8 @@ class _RunScrubPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RunScrubPainter old) =>
-      old.points != points || old.activeIdx != activeIdx;
+      objSeqSig(old.points) != objSeqSig(points) ||
+      old.activeIdx != activeIdx;
 }
 
 /// Performance Management Chart (CTL Fitness, ATL Fatigue, TSB shaded Form).
@@ -1800,7 +1814,7 @@ class _PmcPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PmcPainter old) =>
-      old.series != series ||
+      objSeqSig(old.series) != objSeqSig(series) ||
       old.activeIdx != activeIdx ||
       old.minY != minY ||
       old.maxY != maxY ||
@@ -2174,7 +2188,7 @@ class _CorridorPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CorridorPainter old) =>
-      old.points != points ||
+      objSeqSig(old.points) != objSeqSig(points) ||
       old.selectedPtIdx != selectedPtIdx ||
       old.minY != minY ||
       old.maxY != maxY;
@@ -2354,7 +2368,8 @@ class _OvernightHrPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _OvernightHrPainter old) => old.samples != samples;
+  bool shouldRepaint(covariant _OvernightHrPainter old) =>
+      objSeqSig(old.samples) != objSeqSig(samples);
 }
 
 /// Horizontally scrollable bar chart with a PINNED left Y-axis and sticky
@@ -3127,5 +3142,6 @@ class _HeatmapPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _HeatmapPainter old) => old.levels != levels;
+  bool shouldRepaint(covariant _HeatmapPainter old) =>
+      objSeqSig(old.levels) != objSeqSig(levels);
 }

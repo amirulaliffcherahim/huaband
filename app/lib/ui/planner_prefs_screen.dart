@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../data/band_controller.dart';
@@ -27,6 +29,7 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
   };
   bool _loading = true;
   bool _busy = false;
+  Map<String, dynamic> _loaded = const {};
   final TextEditingController _customRule = TextEditingController();
   final TextEditingController _bedtime = TextEditingController();
   final TextEditingController _wake = TextEditingController();
@@ -62,6 +65,7 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
       _bedtime.text = (_prefs['target_bedtime'] ?? '23:00').toString();
       _wake.text = (_prefs['target_wake_time'] ?? '06:30').toString();
       _caffeineCutoff.text = (_prefs['caffeine_cutoff_hour'] ?? 12).toString();
+      _loaded = Map<String, dynamic>.from(_prefs);
       _loading = false;
     });
   }
@@ -70,11 +74,32 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
     final api = c.api;
     if (api == null) return;
     setState(() => _busy = true);
-    final ok = await api.plannerSavePrefs(c.serverDevice, _prefs);
+    // Send only what actually changed, so a stale screen cannot overwrite a
+    // value edited elsewhere (MCP or another settings visit).
+    final patch = <String, dynamic>{};
+    for (final entry in _prefs.entries) {
+      if (jsonEncode(_loaded[entry.key]) != jsonEncode(entry.value)) {
+        patch[entry.key] = entry.value;
+      }
+    }
+    if (patch.isEmpty) {
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No changes to save')),
+      );
+      return;
+    }
+    final ok = await api.plannerSavePrefs(c.serverDevice, patch);
+    if (!mounted) return;
+    await _load();
     if (!mounted) return;
     setState(() => _busy = false);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(ok ? 'Planner preferences saved' : 'Save failed')),
+      SnackBar(
+        content: Text(ok
+            ? 'Saved ${patch.length} change(s) · server version reloaded'
+            : 'Save failed · server not updated'),
+      ),
     );
   }
 
@@ -87,9 +112,29 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
     if (!mounted) return;
     setState(() => _busy = false);
     final rec = (out?['plan'] as Map?)?.cast<String, dynamic>();
-    final source = rec?['source']?.toString() ?? 'failed';
+    if (rec == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Generate failed · server did not return a plan')),
+      );
+      return;
+    }
+    final source = rec['source']?.toString() ?? 'unknown';
+    final checks = ((rec['rule_checks'] as List?) ?? const [])
+        .map((e) => e.toString())
+        .join(' · ');
+    final overrides = ((rec['active_overrides'] as List?) ?? const []);
+    final clamps = ((rec['plan'] as Map?)?['clamp_reasons'] as List?) ?? const [];
+    final receipt = StringBuffer();
+    receipt.write(source == 'deepseek' ? 'DeepSeek' : 'Fallback used');
+    if (checks.isNotEmpty) receipt.write(' · $checks');
+    if (clamps.isNotEmpty) receipt.write(' · broke: ${clamps.join('; ')}');
+    if (overrides.isNotEmpty) receipt.write(' · ${overrides.join('; ')}');
+    receipt.write(' · review in Calendar');
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Plan generated ($source) · review it in Calendar')),
+      SnackBar(
+        duration: const Duration(seconds: 8),
+        content: Text(receipt.toString()),
+      ),
     );
   }
 
@@ -386,6 +431,47 @@ class _PlannerPrefsScreenState extends State<PlannerPrefsScreen> {
             onChanged: (v) =>
                 _prefs['caffeine_cutoff_hour'] = int.tryParse(v) ?? 12,
           ),
+          Builder(builder: (_) {
+            int mins(String v) {
+              final m = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(v.trim());
+              if (m == null) return 0;
+              return int.parse(m.group(1)!) * 60 + int.parse(m.group(2)!);
+            }
+            final bed = mins(_bedtime.text);
+            final wake = mins(_wake.text);
+            final window = (wake - bed + 1440) % 1440;
+            final quality = _strList('quality_days').length;
+            final warnings = <String>[
+              if (bed > 0 && wake > 0 && window > 0 && window < 360)
+                '${window ~/ 60}h ${window % 60}m sleep window — recommend >= 7h (5 x 90m cycles)',
+              if (_prefs['hard_days_hard'] != false && quality > 3)
+                'Max 2-3 non-adjacent quality days with Hard-days-hard on',
+            ];
+            if (warnings.isEmpty) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final w in warnings)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.info_outline, size: 13, color: p.highlight),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(w,
+                                style: AppType.caption(p.highlight, size: 11)),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            );
+          }),
         ],
       ),
     );

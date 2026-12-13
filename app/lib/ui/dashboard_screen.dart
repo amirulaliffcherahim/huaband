@@ -1481,14 +1481,34 @@ class _PercentilesCard extends StatefulWidget {
 
 class _PercentilesCardState extends State<_PercentilesCard> {
   Future<Map<String, dynamic>?>? _future;
+  int _seenRevision = -1;
 
   @override
   void initState() {
     super.initState();
+    _seenRevision = widget.controller.dataRevision.value;
+    widget.controller.dataRevision.addListener(_onDataRevision);
+    _start();
+  }
+
+  void _onDataRevision() {
+    if (!mounted) return;
+    if (widget.controller.dataRevision.value == _seenRevision) return;
+    _seenRevision = widget.controller.dataRevision.value;
+    setState(_start);
+  }
+
+  void _start() {
     final api = widget.controller.api;
-    if (api != null) {
-      _future = api.percentiles(widget.controller.pairedMac ?? 'default');
-    }
+    _future = api == null
+        ? null
+        : api.percentiles(widget.controller.pairedMac ?? 'default');
+  }
+
+  @override
+  void dispose() {
+    widget.controller.dataRevision.removeListener(_onDataRevision);
+    super.dispose();
   }
 
   @override

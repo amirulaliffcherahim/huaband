@@ -96,9 +96,34 @@ class HuaBandApp extends StatefulWidget {
 
 class _HuaBandAppState extends State<HuaBandApp> {
   final BandController _controller = BandController();
+  // Only theme changes rebuild the MaterialApp shell now. Everything else used
+  // to rebuild the whole app on every one of the controller's notifications.
+  final ValueNotifier<int> _chrome = ValueNotifier<int>(0);
+  String? _lastTheme;
+  bool? _lastSimple;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastTheme = _controller.themeMode;
+    _lastSimple = _controller.simpleMode;
+    _controller.addListener(_onController);
+  }
+
+  void _onController() {
+    final theme = _controller.themeMode;
+    final simple = _controller.simpleMode;
+    if (theme != _lastTheme || simple != _lastSimple) {
+      _lastTheme = theme;
+      _lastSimple = simple;
+      _chrome.value++;
+    }
+  }
 
   @override
   void dispose() {
+    _controller.removeListener(_onController);
+    _chrome.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -116,9 +141,9 @@ class _HuaBandAppState extends State<HuaBandApp> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) => MaterialApp(
+    return ValueListenableBuilder<int>(
+      valueListenable: _chrome,
+      builder: (context, _, __) => MaterialApp(
         title: 'HuaBand',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
@@ -144,12 +169,35 @@ class _HomeShellState extends State<HomeShell> {
   static const _centerIndex = 3;
   int _tabIndex = _centerIndex;
 
+  final ValueNotifier<int> _chrome = ValueNotifier<int>(0);
+  String? _lastTheme;
+  bool? _lastSimple;
+
   BandController get _controller => widget.controller;
 
   @override
   void initState() {
     super.initState();
     DashboardPrefs.instance.load();
+    _lastTheme = _controller.themeMode;
+    _lastSimple = _controller.simpleMode;
+    _controller.addListener(_onController);
+  }
+
+  void _onController() {
+    if (_controller.themeMode != _lastTheme ||
+        _controller.simpleMode != _lastSimple) {
+      _lastTheme = _controller.themeMode;
+      _lastSimple = _controller.simpleMode;
+      _chrome.value++;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onController);
+    _chrome.dispose();
+    super.dispose();
   }
 
   void _select(int index) {
@@ -159,9 +207,9 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
+    return ValueListenableBuilder<int>(
+      valueListenable: _chrome,
+      builder: (context, _, __) {
         final p = context.palette;
         void openConnection() {
           Navigator.of(context).push(
@@ -226,7 +274,16 @@ class _HomeShellState extends State<HomeShell> {
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 1120),
-                  child: IndexedStack(index: index, children: screens),
+                  child: IndexedStack(
+                    index: index,
+                    children: [
+                      for (final screen in screens)
+                        AnimatedBuilder(
+                          animation: _controller,
+                          builder: (_, __) => screen,
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),

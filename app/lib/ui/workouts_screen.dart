@@ -42,7 +42,6 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_refresh);
     if (widget.controller.workoutSummaries.isEmpty &&
         widget.controller.stage == HandshakeStage.connected) {
       widget.controller.loadWorkouts();
@@ -51,12 +50,7 @@ class _WorkoutsScreenState extends State<WorkoutsScreen> {
 
   @override
   void dispose() {
-    widget.controller.removeListener(_refresh);
     super.dispose();
-  }
-
-  void _refresh() {
-    if (mounted) setState(() {});
   }
 
   BandController get c => widget.controller;

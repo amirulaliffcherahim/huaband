@@ -32,8 +32,9 @@ class ZenCard extends StatelessWidget {
     final radius = BorderRadius.circular(r);
     final inner = padded ? Padding(padding: padding, child: child) : child;
 
+    // Cards hold charts and lists that repaint independently of the shell.
     Widget content = heroGlow == null
-        ? inner
+        ? RepaintBoundary(child: inner)
         : DecoratedBox(
             decoration: BoxDecoration(
               gradient: RadialGradient(
@@ -45,7 +46,7 @@ class ZenCard extends StatelessWidget {
                 ],
               ),
             ),
-            child: inner,
+            child: RepaintBoundary(child: inner),
           );
 
     if (p.isDark) {
@@ -602,6 +603,19 @@ class ZenLegend extends StatelessWidget {
 /// interpolation (zero overshoot), optional zone-mapped gradient stroke,
 /// optional danger-band shading (e.g. SpO2 < 95%), horizontal scrolling with
 /// edge fade, and floating glass crosshair pill.
+/// Cheap content signature so painters only repaint when data changes.
+int _objSeqSig(List<Object?>? list) {
+  if (list == null) return -1;
+  var h = 0x1fffffff & list.length;
+  for (var i = 0; i < list.length; i += 7) {
+    h = 0x1fffffff & (h * 31 + list[i].toString().hashCode);
+  }
+  if (list.isNotEmpty) {
+    h = 0x1fffffff & (h * 31 + list.last.toString().hashCode);
+  }
+  return h;
+}
+
 class ZenChart extends StatefulWidget {
   final List<int> values;
   final List<String>? labels;
@@ -1147,7 +1161,7 @@ class _LinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _LinePainter old) =>
-      old.values != values ||
+      _objSeqSig(old.values) != _objSeqSig(values) ||
       old.color != color ||
       old.minAxis != minAxis ||
       old.maxAxis != maxAxis ||
@@ -1238,7 +1252,9 @@ class _LineOverlayPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _LineOverlayPainter old) =>
-      old.values != values || old.minAxis != minAxis || old.maxAxis != maxAxis;
+      _objSeqSig(old.values) != _objSeqSig(values) ||
+      old.minAxis != minAxis ||
+      old.maxAxis != maxAxis;
 }
 
 /// Compact inline sparkline for list rows.

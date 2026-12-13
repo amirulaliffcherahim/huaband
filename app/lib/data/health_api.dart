@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -56,8 +57,13 @@ class HealthApi {
           await res.transform(utf8.decoder).join().timeout(timeoutOverride ?? timeout);
       if (res.statusCode < 200 || res.statusCode >= 300) return null;
       if (text.isEmpty) return <String, dynamic>{};
-      final decoded = jsonDecode(text);
-      return decoded is Map<String, dynamic> ? decoded : null;
+      // Large payloads (samples ~300 KB, PMC ~217 KB) decode off the UI isolate.
+      final Map<String, dynamic>? decoded = text.length > 65536
+          ? await compute(_decodeJsonMap, text)
+          : (jsonDecode(text) is Map<String, dynamic>
+              ? jsonDecode(text) as Map<String, dynamic>
+              : null);
+      return decoded;
     } catch (_) {
       return null;
     } finally {
@@ -2058,4 +2064,9 @@ class AchievementsSnapshot {
       },
     );
   }
+}
+
+Map<String, dynamic>? _decodeJsonMap(String raw) {
+  final decoded = jsonDecode(raw);
+  return decoded is Map<String, dynamic> ? decoded : null;
 }

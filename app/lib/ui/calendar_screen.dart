@@ -24,6 +24,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   Map<String, dynamic>? _planner;
   String _device = '';
   bool _loading = true;
+  int _loadGen = 0;
 
   BandController get c => widget.controller;
 
@@ -32,7 +33,18 @@ class _CalendarScreenState extends State<CalendarScreen> {
     super.initState();
     final now = DateTime.now();
     _month = DateTime(now.year, now.month);
+    c.calendarRevision.addListener(_onCalendarRevision);
     _load();
+  }
+
+  void _onCalendarRevision() {
+    if (mounted) _load();
+  }
+
+  @override
+  void dispose() {
+    c.calendarRevision.removeListener(_onCalendarRevision);
+    super.dispose();
   }
 
   String _iso(DateTime d) =>
@@ -47,6 +59,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final first = DateTime(_month.year, _month.month, 1);
     final last = DateTime(_month.year, _month.month + 1, 0);
     setState(() => _loading = true);
+    final gen = ++_loadGen;
     _device = c.serverDevice;
     final data = await api.calendar(
       _device,
@@ -54,7 +67,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
       to: _iso(last),
     );
     final planner = await api.plannerLatest(_device);
-    if (!mounted) return;
+    if (!mounted || gen != _loadGen) return;
     setState(() {
       _data = data;
       _planner = (planner?['plan'] as Map?)?.cast<String, dynamic>();
@@ -522,6 +535,43 @@ final planned = _scheduledFor(day).isNotEmpty || _sessionsOn(iso).isNotEmpty;
                   ),
               ],
             ),
+            if (((plan['active_overrides'] as List?) ?? const []).isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: px.highlight.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  ((plan['active_overrides'] as List?) ?? const [])
+                      .map((e) => e.toString())
+                      .join(' · '),
+                  style: AppType.caption(px.highlight, size: 11),
+                ),
+              ),
+            ],
+            if (((plan['rule_checks'] as List?) ?? const []).isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final c in plan['rule_checks'] as List)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: px.fill,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(c.toString(),
+                          style: AppType.caption(px.textSecondary, size: 10)),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 8),
             if (phaseBits.isNotEmpty)
               Padding(
