@@ -1429,9 +1429,12 @@ class _PercentilesCardState extends State<_PercentilesCard> {
             };
             final unit = (m['unit'] ?? '').toString();
             final value = m['value'];
+            final simpleCard = widget.controller.simpleMode;
             final shown = unit == 's'
                 ? _hhmmss((value as num?)?.toInt())
-                : '$value $unit';
+                : simpleCard
+                    ? '$value'
+                    : '$value $unit';
             final intlPct = intl['percentile'];
             rows.add(Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -1463,11 +1466,20 @@ class _PercentilesCardState extends State<_PercentilesCard> {
                                   Positioned.fill(
                                     child: ColoredBox(color: p.fill),
                                   ),
-                                  Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: FractionallySizedBox(
-                                      widthFactor: (intlPct as num) / 100,
-                                      child: ColoredBox(color: p.accent),
+                                  Positioned.fill(
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: FractionallySizedBox(
+                                        widthFactor:
+                                            (intlPct as num).clamp(0, 100) / 100,
+                                        child: Container(
+                                          height: 8,
+                                          decoration: BoxDecoration(
+                                            color: p.accent,
+                                            borderRadius: BorderRadius.circular(4),
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ],
